@@ -3,9 +3,13 @@
   <xacro:arg name="tool" default="none"/>
   <xacro:arg name="stand" default="none"/>
   <xacro:arg name="prefix" default=""/>
+  <!-- Optional lidar on the camera flange (see za6_lidar_flange_macro.xacro) -->
+  <xacro:arg name="lidar_flange" default="$(optenv ZA6_LIDAR_FLANGE false)"/>
+  <xacro:arg name="lidar_flange_angle" default="$(optenv ZA6_LIDAR_FLANGE_ANGLE 0)"/>
 
   <xacro:include filename="$(find za6_description)/urdf/za6_macro.xacro"/>
-  <xacro:za6_macro robotprefix="$(arg prefix)" tool="$(arg tool)" stand="$(arg stand)"/>
+  <xacro:za6_macro robotprefix="$(arg prefix)" tool="$(arg tool)" stand="$(arg stand)"
+                   lidar_flange="$(arg lidar_flange)" lidar_flange_angle="$(arg lidar_flange_angle)"/>
 
   <link name="tcp_lin_link" />
   <joint name="tcp_lin" type="prismatic">

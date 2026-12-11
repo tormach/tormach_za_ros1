@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://ros.org/wiki/xacro">
-  <xacro:macro name="za6_macro" params="robotprefix tool stand">
+  <xacro:macro name="za6_macro" params="robotprefix tool stand lidar_flange:=false lidar_flange_angle:=0">
 
     <xacro:if value="${stand == 'none'}">
       <xacro:include filename="$(find za6_description)/urdf/za6_stand_none_macro.xacro"/>
@@ -14,6 +14,9 @@
 
     <xacro:include filename="$(find za6_description)/urdf/za6_robot_macro.xacro"/>
     <xacro:za6_robot_macro prefix="${robotprefix}"/>
+
+    <xacro:include filename="$(find za6_description)/urdf/za6_lidar_flange_macro.xacro"/>
+    <xacro:za6_lidar_flange_macro prefix="${robotprefix}" enabled="${lidar_flange}" angle="${lidar_flange_angle}"/>
 
     <xacro:if value="${tool == 'none'}">
       <xacro:include filename="$(find za6_description)/urdf/za6_tool_none_macro.xacro"/>
