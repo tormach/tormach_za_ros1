@@ -77,7 +77,8 @@ MoveJIKServer::MoveJIKServer()
       ROS_ERROR("Invalid arm config name: %s", arm_config_name.c_str());
       return;
     }
-    ROS_WARN("Adding to valid arm configurations: %s", arm_config_name.c_str());
+    ROS_DEBUG("Adding to valid arm configurations: %s",
+              arm_config_name.c_str());
     allowed_constraints |= arm_config->second;
   }
 }
