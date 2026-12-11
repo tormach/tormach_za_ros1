@@ -9,8 +9,8 @@ from ...qt_helpers import ensure_cleanup
 
 
 class RvizToolsWorker(QObject):
-    SET_CURRENT_TOOL_SERVICE = '/rviz/set_current_tool'
-    SET_INPUT_ENABLED_SERVICE = '/rviz/set_input_enabled'
+    SET_CURRENT_TOOL_SERVICE = "/rviz/set_current_tool"
+    SET_INPUT_ENABLED_SERVICE = "/rviz/set_input_enabled"
     SERVICE_TIMEOUT_S = 5.0
 
     requestComplete = Signal(bool, str)
@@ -66,7 +66,7 @@ class RvizToolsWorker(QObject):
             self.requestComplete.emit(result.success, "")
 
 
-QML_IMPORT_NAME = 'pathpilot.robot.preview'
+QML_IMPORT_NAME = "pathpilot.robot.preview"
 QML_IMPORT_MAJOR_VERSION = 1
 QML_IMPORT_MINOR_VERSION = 0
 

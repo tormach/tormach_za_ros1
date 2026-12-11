@@ -14,7 +14,7 @@ from rviz.srv import SetProperties, SetPropertiesRequest
 
 from ...qt_helpers import MultiSlot, ensure_cleanup
 
-QML_IMPORT_NAME = 'pathpilot.robot.preview'
+QML_IMPORT_NAME = "pathpilot.robot.preview"
 QML_IMPORT_MAJOR_VERSION = 1
 QML_IMPORT_MINOR_VERSION = 0
 
@@ -28,7 +28,7 @@ class RvizObjectWorker(QObject):
         super().__init__(parent)
 
         self._set_property_srv = None
-        self.service_address = ''
+        self.service_address = ""
 
     @Slot()
     def init(self):
@@ -57,7 +57,7 @@ class RvizObjectWorker(QObject):
 
 
 class RvizObject(QObject):
-    SET_PROPERTIES_SERVICE = ''
+    SET_PROPERTIES_SERVICE = ""
 
     nameChanged = Signal(str)
     _set_properties = Signal(str, list)
@@ -128,14 +128,14 @@ class RvizObject(QObject):
 
 @QmlElement
 class RvizDisplay(RvizObject):
-    SET_PROPERTIES_SERVICE = '/rviz/set_display_properties'
+    SET_PROPERTIES_SERVICE = "/rviz/set_display_properties"
 
 
 @QmlElement
 class RvizOptions(RvizObject):
-    SET_PROPERTIES_SERVICE = '/rviz/set_global_options'
+    SET_PROPERTIES_SERVICE = "/rviz/set_global_options"
 
 
 @QmlElement
 class RvizView(RvizObject):
-    SET_PROPERTIES_SERVICE = '/rviz/set_view_properties'
+    SET_PROPERTIES_SERVICE = "/rviz/set_view_properties"
