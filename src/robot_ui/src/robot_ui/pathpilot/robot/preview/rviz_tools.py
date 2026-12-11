@@ -1,4 +1,6 @@
-from PySide6.QtCore import Slot, Property, Signal, QObject, QThread
+import time
+
+from PySide6.QtCore import Slot, Property, Signal, QObject, QThread, QTimer
 from PySide6.QtQml import QmlElement
 
 import rospy
@@ -9,9 +11,11 @@ from ...qt_helpers import ensure_cleanup
 
 
 class RvizToolsWorker(QObject):
-    SET_CURRENT_TOOL_SERVICE = "/rviz/set_current_tool"
-    SET_INPUT_ENABLED_SERVICE = "/rviz/set_input_enabled"
+    SET_CURRENT_TOOL_SERVICE = '/rviz/set_current_tool'
+    SET_INPUT_ENABLED_SERVICE = '/rviz/set_input_enabled'
     SERVICE_TIMEOUT_S = 5.0
+    TOOL_RETRY_INTERVAL_MS = 1000
+    TOOL_WARNING_DELAY_S = 30.0
 
     requestComplete = Signal(bool, str)
 
@@ -19,6 +23,9 @@ class RvizToolsWorker(QObject):
         super().__init__(parent)
 
         self._set_current_tool_srv = None
+        self._pending_tool = None
+        self._tool_request_time = None
+        self._tool_warning_sent = False
 
     @Slot()
     def init(self):
@@ -28,24 +35,46 @@ class RvizToolsWorker(QObject):
         self._set_input_enabled_srv = rospy.ServiceProxy(
             self.SET_INPUT_ENABLED_SERVICE, SetBool
         )
+        self._tool_retry_timer = QTimer(self)
+        self._tool_retry_timer.setInterval(self.TOOL_RETRY_INTERVAL_MS)
+        self._tool_retry_timer.timeout.connect(self._try_set_current_tool)
 
     @Slot(str)
     def setCurrentTool(self, tool_name):
-        try:
-            self._set_current_tool_srv.wait_for_service(
-                timeout=self.SERVICE_TIMEOUT_S
-            )
-        except rospy.ROSException as e:
-            self.requestComplete.emit(False, str(e))
+        self._pending_tool = tool_name
+        self._tool_request_time = time.monotonic()
+        self._tool_warning_sent = False
+        self._try_set_current_tool()
+
+    @Slot()
+    def _try_set_current_tool(self):
+        if self._pending_tool is None:
             return
         try:
+            self._set_current_tool_srv.wait_for_service(timeout=0.1)
+            tool_name = self._pending_tool
             req = SetCurrentToolRequest()
             req.tool_name = tool_name
             result = self._set_current_tool_srv(req)
-        except rospy.ServiceException as e:
-            self.requestComplete.emit(False, str(e))
-        else:
-            self.requestComplete.emit(result.success, "")
+            if result.success:
+                self._pending_tool = None
+                self._tool_retry_timer.stop()
+                return
+        except (rospy.ROSException, rospy.ServiceException) as e:
+            rospy.logdebug(f"RViz tool selection not ready: {e}")
+
+        if not self._tool_retry_timer.isActive():
+            self._tool_retry_timer.start()
+        if (
+            not self._tool_warning_sent
+            and time.monotonic() - self._tool_request_time
+            >= self.TOOL_WARNING_DELAY_S
+        ):
+            self._tool_warning_sent = True
+            self.requestComplete.emit(
+                False,
+                "3D preview mouse controls are unavailable. Restart the UI if this persists.",
+            )
 
     @Slot(bool)
     def setInputEnabled(self, enabled):
@@ -54,19 +83,25 @@ class RvizToolsWorker(QObject):
                 timeout=self.SERVICE_TIMEOUT_S
             )
         except rospy.ROSException as e:
-            self.requestComplete.emit(False, str(e))
+            self.requestComplete.emit(
+                False, f"Failed to change 3D preview input: {e}"
+            )
             return
         try:
             req = SetBoolRequest()
             req.data = enabled
             result = self._set_input_enabled_srv(req)
         except rospy.ServiceException as e:
-            self.requestComplete.emit(False, str(e))
+            self.requestComplete.emit(
+                False, f"Failed to change 3D preview input: {e}"
+            )
         else:
-            self.requestComplete.emit(result.success, "")
+            self.requestComplete.emit(
+                result.success, "3D preview rejected the input setting"
+            )
 
 
-QML_IMPORT_NAME = "pathpilot.robot.preview"
+QML_IMPORT_NAME = 'pathpilot.robot.preview'
 QML_IMPORT_MAJOR_VERSION = 1
 QML_IMPORT_MINOR_VERSION = 0
 
@@ -119,7 +154,7 @@ class RvizTools(QObject):
     @Slot(bool, str)
     def _on_request_complete(self, success, message):
         if not success:
-            rospy.logwarn(self.tr(f"Failed to set current tool: {message}"))
+            rospy.logwarn(self.tr(message))
 
     @Slot()
     def _on_destroyed(self):
