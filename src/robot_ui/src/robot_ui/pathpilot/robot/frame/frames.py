@@ -134,6 +134,10 @@ class Frames(QPyQmlParserStatus):
     def deleteFrame(self, name):
         self._client.delete_frame(name)
 
+    @Slot(str, str)
+    def renameFrame(self, old_name, new_name):
+        self._client.rename_frame(old_name, new_name)
+
     @Slot()
     def clearFrames(self):
         self._client.clear_frames()

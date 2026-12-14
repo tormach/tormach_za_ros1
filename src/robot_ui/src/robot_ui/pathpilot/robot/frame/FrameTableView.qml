@@ -22,9 +22,8 @@ PathPilotTableView {
     readonly property real nameFieldWidth: 80
     readonly property real modelTypeFieldWidth: 100
 
-    function renameFrame(pose, oldName, newName) {
-      frames.setFrame(newName, pose);
-      frames.deleteFrame(oldName);
+    function renameFrame(oldName, newName) {
+      frames.renameFrame(oldName, newName);
     }
 
     function setFrameAxis(name, axisIndex, value) {
@@ -256,7 +255,7 @@ PathPilotTableView {
             if (text == model.display) {
               return;
             }
-            d.renameFrame(model.pose, model.display, text);
+            d.renameFrame(model.display, text);
           }
           Keys.onReturnPressed: function (event) {
             event.accepted = true;
