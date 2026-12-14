@@ -134,7 +134,9 @@ ColumnLayout {
   CartesianJogKeyboardInput {
     id: keyboardJogInput
     globalShortcuts: GlobalShortcuts
-    enabled: parent.visible
+    enabled: Handlers.jog.keyboardJogEnabled
+
+    onJogKeyRefused: Handlers.jog.reportKeyboardJogOff()
 
     onToggleContinuousTriggered: Config.user.jog.continuous = !Config.user.jog.continuous
     onToggleFrameTriggered: Config.user.jog.toolFrame = !Config.user.jog.toolFrame

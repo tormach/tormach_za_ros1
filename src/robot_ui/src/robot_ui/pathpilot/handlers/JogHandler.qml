@@ -3,11 +3,26 @@ import pathpilot.core
 import pathpilot.robot
 import pathpilot.robot.jog
 import pathpilot.handlers
+import pathpilot.logging
 
 QtObject {
   id: root
   property StateHandler stateHandler
   readonly property bool jogActive: root.interactiveMove.active
+  // Keyboard jog works on every screen while on; off at start-up and after Cycle Start
+  property bool keyboardJogEnabled: false
+
+  // One message per burst of jog keys pressed while keyboard jog is off
+  function reportKeyboardJogOff() {
+    if (!root.keyboardJogOffMessageTimer.running) {
+      Logging.log(qsTr("Keyboard jog is off: press KEYBOARD JOG to enable it."), LogLevel.Error);
+    }
+    root.keyboardJogOffMessageTimer.restart();
+  }
+
+  readonly property Timer keyboardJogOffMessageTimer: Timer {
+    interval: 3000
+  }
 
   readonly property InteractiveMove interactiveMove: InteractiveMove {
     function moveToPose(pose, frameId) {

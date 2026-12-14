@@ -214,6 +214,12 @@ msgstr "Ignore probe input while jogging"
 msgid "msg_jog_ignore_probe_tooltip"
 msgstr "Digital input 1 is reserved for a touch probe.  By default the robot will not move when the touch probe signal is present in order to prevent users from damaging the probe.  If the robot is jogged and the probe input changes state, the robot will stop its motion.  To jog away from the object that triggered the probe this button can be used to allow motion with the probe in a triggered state.  Touch probes can be active high or active low, make sure to set the setting on the settings tab appropriately before using a touch probe."
 
+msgid "msg_keyboard_jog_text"
+msgstr "Jog the robot with the keyboard on every screen"
+
+msgid "msg_keyboard_jog_tooltip"
+msgstr "When on, the keyboard jogs the robot on every screen until <b>Cycle Start</b> is pressed. Keys typed into a text field (MDI, editors, dialogs) always go to that field.\n\n<b>Joint jog:</b> 1-6 select the joint, 9 jogs it -, 0 jogs it +.\n<b>Cartesian jog:</b> Right/Left X+/X-, Up/Down Y+/Y-, Page Up/Page Down Z+/Z-, Period/Comma A+/A-, Apostrophe/Semicolon B+/B-, ]/[ C+/C-.\n<b>Settings:</b> c toggles Cont/Step, f toggles the User/Tool frame, s cycles the step size.\n\nStep jogs move only while the key is held."
+
 msgid "msg_exit_text"
 msgstr "Exit"
 

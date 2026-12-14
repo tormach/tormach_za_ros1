@@ -79,7 +79,9 @@ GridLayout {
   JointJogKeyboardInput {
     id: keyboardJogInput
     globalShortcuts: GlobalShortcuts
-    enabled: parent.visible
+    enabled: Handlers.jog.keyboardJogEnabled
+
+    onJogKeyRefused: Handlers.jog.reportKeyboardJogOff()
 
     onJointSelected: function (index) {
       Config.user.jog.joint = index;
