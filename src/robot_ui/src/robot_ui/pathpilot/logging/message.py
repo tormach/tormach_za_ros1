@@ -123,6 +123,17 @@ class Message(QObject):
         if None not in self.__stamp:
             self.stamp = self.__stamp
 
+    def plain_text(self):
+        """The message as one plain-text entry: time, severity, node and the
+        full message, followed by its extended info if it has any."""
+        severity = Message.SEVERITY_LABELS.get(self.severity, '')
+        text = f'{self.get_stamp_string() or ""} {severity} {self.node or ""}: '
+        text += self.message or ''
+        extended = getattr(self, 'extended', None)
+        if extended:
+            text += '\n' + extended
+        return text
+
     def pretty_print(self):
         text = self.tr('Node: ') + self.node + '\n'
         text += self.tr('Time: ') + self.get_stamp_string() + '\n'

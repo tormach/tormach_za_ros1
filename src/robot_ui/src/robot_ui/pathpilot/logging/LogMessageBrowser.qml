@@ -12,6 +12,9 @@ PathPilotTableView {
   id: root
   property alias logFilter: messageLogger.filter
   property alias highestSeverity: messageDataModel.highestSeverity
+  // full text of the selected message, or of the newest one if none is selected
+  readonly property alias detailText: d.detailText
+  readonly property alias detailSeverity: d.detailSeverity
   model: sortFilterModel
   fillColumn: 1
   sortIndicatorColumn: 2
@@ -25,8 +28,29 @@ PathPilotTableView {
     return Math.max(sortFilterModel.rowHeight(row, MessageDataModel.MessageRole, root.font) + 10, root.rowHeight);
   }
 
+  onSelectedRowsChanged: d.updateDetail()
+
   readonly property QtObject _d: QtObject {
     id: d
+
+    property string detailText: ""
+    property int detailSeverity: LogLevel.Debug
+
+    function sourceRow(row) {
+      return sortFilterModel.mapToSource(sortFilterModel.index(row, 0)).row;
+    }
+
+    function updateDetail() {
+      // the newest message is the first row of the source model
+      let row = root.selectedRows.length > 0 ? d.sourceRow(root.selectedRows[0]) : 0;
+      if (row < 0 || row >= messageDataModel.rowCount()) {
+        d.detailText = "";
+        d.detailSeverity = LogLevel.Debug;
+        return;
+      }
+      d.detailText = messageDataModel.plainText([row]);
+      d.detailSeverity = messageDataModel.data(messageDataModel.index(row, 0), MessageDataModel.SeverityRole);
+    }
 
     property string severityString: ""
     property string message: ""
@@ -67,6 +91,8 @@ PathPilotTableView {
 
   MessageDataModel {
     id: messageDataModel
+    onModelReset: d.updateDetail()
+    onRowsRemoved: d.updateDetail()
   }
 
   SortFilterProxyModel {
@@ -88,6 +114,7 @@ PathPilotTableView {
       "id": qsTr("Id")
     }
     onRowsInserted: {
+      d.updateDetail();
       if (root.sortIndicatorOrder === Qt.AscendingOrder) {
         d.delay(10, root.moveToEnd);
       } else {

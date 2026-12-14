@@ -253,6 +253,17 @@ class MessageDataModel(BaseTableModel):
         else:
             return True
 
+    @Slot(list, result=str)
+    def plainText(self, rows):
+        """The messages in the given rows (in that order) as plain text, one
+        entry per message, for the clipboard and the message detail view."""
+        rows = [int(row) for row in rows]
+        return '\n'.join(
+            self._messages[row].plain_text()
+            for row in rows
+            if 0 <= row < len(self._messages)
+        )
+
     def get_selected_text(self, rowlist):
         """
         Returns an easily readable block of text for the currently selected rows
