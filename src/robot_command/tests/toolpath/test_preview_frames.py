@@ -261,6 +261,23 @@ def test_latched_nonzero_position_loads_and_caches_program_source(tmp_path):
     assert node._loaded_source == 'def main():\n    pass\n'
 
 
+def test_mdi_position_keeps_preview_without_warning(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(module.rospy, 'logwarn', lambda *a: warnings.append(a))
+    node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
+    node._lock = Lock()
+    node._loaded_filename = 'program.py'
+    node._revision = 3
+
+    node._on_position(
+        SimpleNamespace(filename=module.MDI_FILENAME, line_number=1)
+    )
+
+    assert warnings == []
+    assert node._loaded_filename == 'program.py'
+    assert node._revision == 3
+
+
 def test_empty_program_clears_preview_without_notice(monkeypatch):
     monkeypatch.setattr(
         module.rospy, 'get_param', lambda name, default: default
