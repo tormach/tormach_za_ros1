@@ -7,6 +7,7 @@ import pathpilot.development
 import pathpilot.robot
 import pathpilot.robot.jog
 import pathpilot.handlers
+import pathpilot.logging
 
 Item {
 
@@ -19,7 +20,9 @@ Item {
   signal moveCancelled
   // called when started in target pose mode and user cancelled movement
   signal moveCompleted
-  enabled: Handlers.state.driveStart.inEffect
+
+  // jog controls are usable only while this is true
+  property bool jogEnabled: Handlers.state.driveStart.inEffect
 
   /**
     Sets a target pose and puts the panel into target pose mode.
@@ -47,6 +50,7 @@ Item {
     id: stack
     anchors.fill: parent
     currentIndex: 0
+    enabled: root.jogEnabled
 
     ManualJogPanel {
       id: manualJog
@@ -71,5 +75,12 @@ Item {
         stack.currentIndex = 0;
       }
     }
+  }
+
+  // The disabled jog controls ignore presses; before the first Reset say why.
+  MouseArea {
+    anchors.fill: parent
+    enabled: !Handlers.state.driveStart.inEffect
+    onPressed: Logging.log(qsTr("Press RESET to enable the robot before jogging."), LogLevel.Error)
   }
 }
