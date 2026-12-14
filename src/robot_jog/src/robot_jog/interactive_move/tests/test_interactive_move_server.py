@@ -331,3 +331,54 @@ def test_move_is_aborted_when_jog_rate_is_zero(move):
 
     assert move._failed is True
     assert move._failed_pub.publish.call_count == 1
+
+
+def patch_params(params):
+    rospy.get_param = lambda key, default=None: params.get(key, default)
+
+
+@pytest.mark.parametrize(
+    "jograte, maxvel", [(1.0, 0.1), (0.5, 0.5), (1.0, 1.0)]
+)
+def test_joint_jog_speed_is_jog_rate_times_max_vel(move, jograte, maxvel):
+    patch_params(
+        {
+            move.JOGRATE_PARAM: jograte,
+            move.MAXVEL_SCALE_PARAM: maxvel,
+        }
+    )
+    move._targets = [[0.0] * 6]
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(
+        jograte * maxvel
+    )
+
+
+def test_cartesian_jog_speed_is_scaled_by_max_vel(move):
+    max_trans_vel = 1.0
+    patch_params(
+        {
+            move.JOGRATE_PARAM: 1.0,
+            move.MAXVEL_SCALE_PARAM: 0.1,
+            '/robot_description_planning/cartesian_limits/max_trans_vel': (
+                max_trans_vel
+            ),
+        }
+    )
+    move._targets = [Pose()]
+    move._rotation_jog = False
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(
+        0.1 * move.JOG_MAX_LINEAR_VELOCITY / max_trans_vel
+    )
+
+
+def test_move_is_aborted_when_max_vel_is_zero(move):
+    patch_params({move.JOGRATE_PARAM: 1.0, move.MAXVEL_SCALE_PARAM: 0.0})
+    move._targets = [[0.0] * 6]
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._failed is True
+    assert move._failed_pub.publish.call_count == 1

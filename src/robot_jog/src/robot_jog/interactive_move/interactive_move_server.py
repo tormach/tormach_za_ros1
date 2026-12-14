@@ -220,6 +220,14 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                     limits + 'max_trans_vel'
                 )
             vel = min(vel, 1.0)
+        # MAX VEL limits jogs as it limits program moves; the controller does
+        # not scale jog moves, so apply it when planning the jog
+        maxvel = rospy.get_param(self.MAXVEL_SCALE_PARAM, 1.0)
+        if maxvel <= 0.0:
+            rospy.logwarn("Can't start jogging with MAX VEL set to 0.")
+            self._set_failed(True)
+            return
+        vel *= min(maxvel, 1.0)
         self._moveit.max_velocity_scaling_factor = vel
         self._moveit.max_acceleration_scaling_factor = accel
 
