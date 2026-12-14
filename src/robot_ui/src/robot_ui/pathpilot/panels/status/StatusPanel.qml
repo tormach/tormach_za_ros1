@@ -57,37 +57,54 @@ StatusPanelBase {
         }
       }
 
-      // full text of the selected (else the newest) message, which the table may cut off
-      Rectangle {
+      RowLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 4 * detailMetrics.lineSpacing + 2 * Sizes.singleMargin
-        color: Colors.white1
-        border.width: Sizes.thinBorder
-        border.color: Colors.gray1
+        spacing: Sizes.singleSpacing
         visible: messageBrowser.detailText.length > 0
 
-        FontMetrics {
-          id: detailMetrics
-          font: messageDetail.font
+        // full text of the selected (else the newest) message, which the table may cut off
+        Rectangle {
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          color: Colors.white1
+          border.width: Sizes.thinBorder
+          border.color: Colors.gray1
+
+          FontMetrics {
+            id: detailMetrics
+            font: messageDetail.font
+          }
+
+          ScrollView {
+            anchors.fill: parent
+            anchors.margins: Sizes.thinBorder
+            clip: true
+
+            TextArea {
+              id: messageDetail
+              objectName: "messageDetail"
+              font.family: Fonts.font2
+              font.pixelSize: Fonts.controls.tableView
+              wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+              readOnly: true
+              selectByMouse: true
+              selectByKeyboard: true
+              selectionColor: Colors.green2
+              color: messageBrowser.detailSeverity >= LogLevel.Error ? Colors.red1 : (messageBrowser.detailSeverity == LogLevel.Warn ? Colors.orange1 : Colors.black1)
+              text: messageBrowser.detailText
+            }
+          }
         }
 
-        ScrollView {
-          anchors.fill: parent
-          anchors.margins: Sizes.thinBorder
-          clip: true
-
-          TextArea {
-            id: messageDetail
-            objectName: "messageDetail"
-            font.family: Fonts.font2
-            font.pixelSize: Fonts.controls.tableView
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            readOnly: true
-            selectByMouse: true
-            selectByKeyboard: true
-            selectionColor: Colors.green2
-            color: messageBrowser.detailSeverity >= LogLevel.Error ? Colors.red1 : (messageBrowser.detailSeverity == LogLevel.Warn ? Colors.orange1 : Colors.black1)
-            text: messageBrowser.detailText
+        PathPilotButton {
+          Layout.fillHeight: true
+          Layout.preferredWidth: 100
+          text: qsTr("Copy")
+          onClicked: messageBrowser.copySelected()
+          PathPilotToolTip {
+            itemId: "msg_copy_messages"
+            sidePosition: PathPilotToolTip.Side.Left
           }
         }
       }

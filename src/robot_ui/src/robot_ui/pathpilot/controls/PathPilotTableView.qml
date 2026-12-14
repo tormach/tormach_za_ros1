@@ -12,6 +12,7 @@ Rectangle {
   signal doubleClicked(int row)
   signal doubleClickedDelayed(int row)
   signal rightClicked(int row)
+  signal copyRequested
   property int rowHeight: 30
   property alias model: table.model
   property alias delegate: table.delegate
@@ -105,6 +106,10 @@ Rectangle {
   Keys.onPressed: function (event) {
     if ((event.key == Qt.Key_A) && (event.modifiers & Qt.ControlModifier)) {
       root.selectAll();
+      return;
+    }
+    if (event.matches(StandardKey.Copy)) {
+      root.copyRequested();
       return;
     }
     event.accepted = false;

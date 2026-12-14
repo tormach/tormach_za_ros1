@@ -24,6 +24,24 @@ PathPilotTableView {
     messageDataModel.removeAll();
   }
 
+  // the selected messages (all if none is selected) in table order, with time, severity and node
+  function selectedText() {
+    let rows = root.selectedRows.slice();
+    if (rows.length === 0) {
+      for (let i = 0; i < root.rowCount; ++i) {
+        rows.push(i);
+      }
+    }
+    rows.sort((a, b) => a - b);
+    return messageDataModel.plainText(rows.map(d.sourceRow));
+  }
+
+  function copySelected() {
+    d.copyToClipboard(root.selectedText());
+  }
+
+  onCopyRequested: root.copySelected()
+
   rowHeightProvider: function (row) {
     return Math.max(sortFilterModel.rowHeight(row, MessageDataModel.MessageRole, root.font) + 10, root.rowHeight);
   }
@@ -53,6 +71,7 @@ PathPilotTableView {
     }
 
     property string severityString: ""
+    property int clickedRow: -1
     property string message: ""
     property string extendedInfo: ""
     property bool hasExtendedInfo: extendedInfo.length > 0
@@ -71,6 +90,7 @@ PathPilotTableView {
     }
 
     function extractRowData(row) {
+      d.clickedRow = row;
       // note: column may change if reordered by user
       let severityCol = sortFilterModel.fields.indexOf(MessageDataModel.SeverityRole);
       d.severityString = root.model.data(root.model.index(row, severityCol), Qt.DisplayRole);
@@ -78,8 +98,8 @@ PathPilotTableView {
       d.extendedInfo = root.model.data(root.model.index(row, 0), MessageDataModel.ExtendedInfoRole);
     }
 
-    function copyRowDataToClipboard() {
-      clipboardHelper.text = "%1: %2\n%3".arg(d.severityString).arg(d.message).arg(d.extendedInfo);
+    function copyToClipboard(text) {
+      clipboardHelper.text = text;
       clipboardHelper.selectAll();
       clipboardHelper.copy();
     }
@@ -137,7 +157,7 @@ PathPilotTableView {
 
     MenuItem {
       text: qsTr("Copy to clipboard")
-      onClicked: d.copyRowDataToClipboard()
+      onClicked: d.copyToClipboard(messageDataModel.plainText([d.sourceRow(d.clickedRow)]))
     }
 
     MenuItem {

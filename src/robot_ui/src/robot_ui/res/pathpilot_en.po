@@ -568,6 +568,12 @@ msgstr "Clear Messages"
 msgid "msg_clear_messages_tooltip"
 msgstr "Removes all status messages from the status table."
 
+msgid "msg_copy_messages_text"
+msgstr "Copy"
+
+msgid "msg_copy_messages_tooltip"
+msgstr "Copies the selected status messages (all of them if none is selected) with their time, severity and node to the clipboard. Ctrl+C in the table does the same."
+
 msgid "msg_log_data_text"
 msgstr "Log Data"
 
