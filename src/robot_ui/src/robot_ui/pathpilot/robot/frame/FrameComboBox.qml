@@ -21,6 +21,16 @@ PathPilotComboBox {
       }
       root.frames.activeFrame = name;
     }
+
+    // Show the active frame without writing it back. If the frame is not listed yet
+    // (its name arrives after the active frame update) the box shows the default
+    // entry until the list follows; selecting that must not clear the active frame.
+    function showActiveFrame() {
+      var wasRemoteUpdate = d.remoteUpdate;
+      d.remoteUpdate = true;
+      root.selectByText(root.frames.activeFrame);
+      d.remoteUpdate = wasRemoteUpdate;
+    }
   }
 
   onFrameModelChanged: {
@@ -29,7 +39,7 @@ PathPilotComboBox {
     d.remoteUpdate = false;
   }
 
-  onModelChanged: root.selectByText(root.frames.activeFrame)
+  onModelChanged: d.showActiveFrame()
   onCurrentIndexChanged: d.activateFrame(model[currentIndex])
 
   Connections {
@@ -37,7 +47,7 @@ PathPilotComboBox {
 
     // ignoreUnknownSignals: true // might need to reactivate with Qt6
     function onActiveFrameChanged() {
-      root.selectByText(root.frames.activeFrame);
+      d.showActiveFrame();
     }
   }
 }
