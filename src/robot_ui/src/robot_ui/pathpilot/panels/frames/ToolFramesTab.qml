@@ -26,9 +26,7 @@ FramesTabBase {
     function removeFrames() {
       var names = d.getSelectedFrameNames();
       tableView.clearSelection();
-      for (var i = 0; i < names.length; ++i) {
-        d.frames.deleteFrame(names[i]);
-      }
+      d.frames.deleteFrames(names);
     }
 
     function removeAllFrames() {
@@ -76,6 +74,12 @@ FramesTabBase {
     onAccepted: d.removeFrames()
   }
 
+  Shortcut {
+    sequences: [StandardKey.Undo]
+    enabled: root.visible && d.frames.undoPossible
+    onActivated: d.frames.undo()
+  }
+
   ModelTypePopup {
     id: modelTypePopup
     frames: d.frames.defaultFrames
@@ -93,6 +97,7 @@ FramesTabBase {
       Layout.fillHeight: true
       Layout.fillWidth: true
       frames: d.frames
+      onUndoRequested: d.frames.undo()
       modelTypeVisible: true
 
       onUpdateFrameModelTypeRequested: function (name, pose, modelType) {
@@ -125,6 +130,13 @@ FramesTabBase {
           itemId: "msg_remove_frame"
           sidePosition: PathPilotToolTip.Side.Left
         }
+      }
+
+      PathPilotButton {
+        Layout.fillWidth: true
+        text: qsTr("Undo")
+        enabled: d.frames.undoPossible
+        onClicked: d.frames.undo()
       }
 
       VerticalFiller {

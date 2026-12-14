@@ -1,3 +1,5 @@
+import copy
+
 import rospy
 from math import log10
 from PySide6.QtQml import QJSValue
@@ -25,9 +27,11 @@ class Frames(QPyQmlParserStatus):
     activeFramePoseChanged = Signal()
     positionToleranceChanged = Signal(float)
     orientationToleranceChanged = Signal(float)
+    undoPossibleChanged = Signal()
 
     NUM_AXES = 6
     DEFAULT_WAIT_TIMEOUT_S = 10.0
+    MAX_UNDO_STEPS = 50
 
     def __init__(self, namespace='frames', parent=None):
         super().__init__(parent)
@@ -39,6 +43,8 @@ class Frames(QPyQmlParserStatus):
         self._position_precision = 0
         self._orientation_precision = 0
         self._update_frame_precision()
+        # each entry: (frame name -> earlier entry or None, active frame to restore or None)
+        self._undo_history = []
 
         self.positionToleranceChanged.connect(self._update_frame_precision)
         self.orientationToleranceChanged.connect(self._update_frame_precision)
@@ -116,9 +122,36 @@ class Frames(QPyQmlParserStatus):
         self._orientation_tolerance = value
         self.orientationToleranceChanged.emit(value)
 
+    @Property(bool, notify=undoPossibleChanged)
+    def undoPossible(self):
+        return bool(self._undo_history)
+
+    @Slot()
+    def undo(self):
+        """Revert the last frame change made through this object."""
+        if not self._client or not self._undo_history:
+            return
+        items, active_frame = self._undo_history.pop()
+        self.undoPossibleChanged.emit()
+        self._client.restore_frames(items, active_frame)
+
+    def _record_undo(self, *names):
+        """Remember the frames about to be changed so that undo() can restore them."""
+        if not self._client:
+            return
+        frames = self.frames
+        items = {name: copy.deepcopy(frames.get(name)) for name in names}
+        active_frame = self._client.active_frame
+        self._undo_history.append(
+            (items, active_frame if active_frame in items else None)
+        )
+        del self._undo_history[: -self.MAX_UNDO_STEPS]
+        self.undoPossibleChanged.emit()
+
     @MultiSlot(str, [str, list, Pose], [None, QJSValue, dict])
     def setFrame(self, name, pose, data=None):
         data = data.toVariant() if isinstance(data, QJSValue) else data
+        self._record_undo(name)
         if isinstance(pose, str):
             pose = self._read_pose_string(pose)
             self._client.set_frame(name, pose, data)
@@ -132,10 +165,18 @@ class Frames(QPyQmlParserStatus):
 
     @Slot(str)
     def deleteFrame(self, name):
-        self._client.delete_frame(name)
+        self.deleteFrames([name])
+
+    @Slot(list)
+    def deleteFrames(self, names):
+        """Delete several frames as one undo step."""
+        self._record_undo(*names)
+        for name in names:
+            self._client.delete_frame(name)
 
     @Slot(str, str)
     def renameFrame(self, old_name, new_name):
+        self._record_undo(old_name, new_name)
         try:
             self._client.rename_frame(old_name, new_name)
         except FrameError as e:
@@ -143,6 +184,7 @@ class Frames(QPyQmlParserStatus):
 
     @Slot()
     def clearFrames(self):
+        self._record_undo(*self.frames.keys())
         self._client.clear_frames()
 
     @Slot(str, result=list)
@@ -162,6 +204,7 @@ class Frames(QPyQmlParserStatus):
             return
         pose = self.frames[name]['pose'][:]
         pose[axis] = value
+        self._record_undo(name)
         self._client.set_frame(name, pose)
 
     def classBegin(self):
