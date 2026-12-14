@@ -10,6 +10,7 @@ Rectangle {
   signal rightClicked(int row)
 
   property bool readOnly: false
+  property int stoppedRow: -1 // row a program stopped on, drawn in a neutral color since Cycle Start does not resume there
   property alias model: listView.model
   color: Colors.white1
   clip: true
@@ -46,7 +47,7 @@ Rectangle {
       property ListView view: ListView.view
       implicitWidth: ListView.view.width
       implicitHeight: 25
-      color: item.index == ListView.view.currentIndex ? Colors.green2 : Colors.white1
+      color: item.index == ListView.view.currentIndex ? (item.index == root.stoppedRow ? Colors.gray4 : Colors.green2) : Colors.white1
 
       RowLayout {
         anchors.fill: parent

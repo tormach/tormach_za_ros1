@@ -13,6 +13,12 @@ Item {
   property bool mdiVisible: false
   Layout.preferredWidth: folded ? 300 : 600
 
+  readonly property QtObject _d: QtObject {
+    id: d
+    property int runLine: 0 // last line reported while the program was running
+    property int stoppedLine: 0 // line the program stopped on, 0 while running or freshly loaded
+  }
+
   ColumnLayout {
     anchors.fill: parent
 
@@ -69,6 +75,7 @@ Item {
       id: programView
       Layout.fillWidth: true
       Layout.fillHeight: true
+      stoppedRow: d.stoppedLine - 1
 
       model: ProgramCodeListModel {
         id: programCodeModel
@@ -78,7 +85,30 @@ Item {
       Connections {
         target: Handlers.program.info.positionSync
         function onLineNumberChanged() {
-          programView.selectLine(Handlers.program.info.positionSync.lineNumber);
+          var line = Handlers.program.info.positionSync.lineNumber;
+          programView.selectLine(line);
+          if (line <= 0) {
+            // program loaded, reloaded or unloaded
+            d.runLine = 0;
+            d.stoppedLine = 0;
+          } else if (Handlers.program.programRunning) {
+            d.runLine = line;
+            d.stoppedLine = 0;
+          } else if (d.stoppedLine > 0) {
+            d.stoppedLine = line; // late position update after the stop
+          }
+        }
+      }
+
+      Connections {
+        target: Handlers.program
+        function onProgramRunningChanged() {
+          // Stop, runtime error or end of program: the next Cycle Start runs from the top,
+          // so do not leave the last line looking like a resume point.
+          if (!Handlers.program.programRunning && d.runLine > 0) {
+            d.stoppedLine = d.runLine;
+            d.runLine = 0;
+          }
         }
       }
 
@@ -87,6 +117,25 @@ Item {
         text: qsTr("No program loaded")
         anchors.centerIn: parent
         visible: !Handlers.program.programLoaded
+        font.family: Fonts.font2
+        font.pixelSize: Fonts.programTreeView.size1
+        color: Colors.black1
+      }
+    }
+
+    Rectangle {
+      Layout.fillWidth: true
+      implicitHeight: stoppedLabel.implicitHeight + 2 * Sizes.singleMargin
+      visible: d.stoppedLine > 0 && Handlers.program.programLoaded
+      color: Colors.gray4
+
+      Text {
+        id: stoppedLabel
+        anchors.fill: parent
+        anchors.margins: Sizes.singleMargin
+        text: (Handlers.program.programError ? qsTr("Error at line %1.") : qsTr("Stopped at line %1.")).arg(d.stoppedLine) + " " + qsTr("Cycle Start runs the program from the top.")
+        wrapMode: Text.WordWrap
+        verticalAlignment: Text.AlignVCenter
         font.family: Fonts.font2
         font.pixelSize: Fonts.programTreeView.size1
         color: Colors.black1
