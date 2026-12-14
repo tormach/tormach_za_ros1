@@ -22,6 +22,20 @@ PathPilotPanel {
     };
   }
 
+  // Feedhold paused the program: lights the Feedhold LED. Other pauses (single block, pause()
+  // command, safety input) leave it off.
+  property bool feedholdActive: false
+
+  Connections {
+    target: Handlers.program
+
+    function onInterpreterStateChanged() {
+      if (Handlers.program.interpreterState !== ProgramInterpreter.PausedState) {
+        root.feedholdActive = false;
+      }
+    }
+  }
+
   GlobalShortcut {
     globalShortcuts: GlobalShortcuts
     key: Qt.Key_Space
@@ -131,9 +145,10 @@ PathPilotPanel {
         font.pixelSize: Fonts.leftPanel.size2
         bigLed: true
         checkable: false
-        checked: Handlers.program.interpreterState === ProgramInterpreter.PausedState
+        checked: root.feedholdActive && Handlers.program.interpreterState === ProgramInterpreter.PausedState
         onClicked: {
           if (Handlers.program.pauseProgramAllowed) {
+            root.feedholdActive = true;
             Handlers.program.pauseProgram();
           }
         }
