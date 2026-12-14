@@ -421,7 +421,8 @@ def parse_simple_program(
                             _diagnostic(
                                 filename,
                                 statement,
-                                'unsupported top-level assignment may affect preview',
+                                'a value set outside main() is only known while the '
+                                'program runs',
                             )
                         )
                     constants.pop(name, None)
@@ -442,7 +443,7 @@ def parse_simple_program(
             _diagnostic(
                 filename,
                 statement,
-                'unsupported top-level statement may affect the preview',
+                'code outside main() cannot be previewed',
             )
         )
 
@@ -686,7 +687,7 @@ def parse_simple_program(
                         _diagnostic(
                             filename,
                             statement,
-                            'preview stops here: unsupported assignment in main()',
+                            'this value is only known while the program runs',
                         )
                     )
                     complete = False
@@ -795,7 +796,8 @@ def parse_simple_program(
                 _diagnostic(
                     filename,
                     statement,
-                    'preview stops here: only sequential motion calls are supported',
+                    'only moves, frame changes and range() loops can be '
+                    'previewed',
                 )
             )
             complete = False
@@ -899,7 +901,8 @@ def parse_simple_program(
                 parameters[keyword.arg] = _literal(keyword.value, constants)
             if parameters.get('probe', 0):
                 raise ProgramSubsetError(
-                    'probing moves depend on contact; preview stops here'
+                    'a probing move ends on contact, so the path after it '
+                    'is not known'
                 )
         except ProgramSubsetError as exc:
             diagnostics.append(_diagnostic(filename, statement, str(exc)))

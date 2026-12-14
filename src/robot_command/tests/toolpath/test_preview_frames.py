@@ -286,3 +286,47 @@ def test_empty_program_clears_preview_without_notice(monkeypatch):
     assert node._entry_target_xyz is None
     assert notices == []
     assert node._preview_ready
+
+
+def test_unsupported_program_notice_names_the_line_and_logs_debug(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        module.rospy, 'get_param', lambda name, default: default
+    )
+    logged = []
+    monkeypatch.setattr(
+        module.rospy, 'logdebug', lambda *args: logged.append('debug')
+    )
+    monkeypatch.setattr(
+        module.rospy, 'logwarn', lambda *args: logged.append('warn')
+    )
+    node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
+    node._lock = Lock()
+    node._trace_lock = Lock()
+    node._revision = 1
+    node._state = InterpreterState.STATE_STOPPED
+    node._loaded_source = (
+        'def main():\n'
+        '    name = get_param("frame")\n'
+        '    movel(p[0, 0, 0, 0, 0, 0, name])\n'
+    )
+    node._user_frames = SimpleNamespace(active_frame='')
+    node._tool_frames = SimpleNamespace(active_frame='')
+    node._entry_target_xyz = None
+    node._preview_ready = False
+    node._check_cancelled = lambda revision: None
+    node._publish_clear = lambda: None
+    notices = []
+    node._notice = SimpleNamespace(
+        publish=lambda message: notices.append(message.data)
+    )
+
+    node._generate('program.py', 1)
+
+    assert notices == [
+        'Preview not available: line 2: '
+        'this value is only known while the program runs'
+    ]
+    assert logged == ['debug']
+    assert node._preview_ready

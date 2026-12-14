@@ -175,7 +175,7 @@ def main():
     assert not program.complete
     assert len(program.moves) == 1
     assert program.diagnostics[0]['source']['line'] == 5
-    assert 'preview stops here' in program.diagnostics[0]['message']
+    assert 'only moves' in program.diagnostics[0]['message']
 
 
 def test_bounded_math_loop_expands_current_values_without_execution():
@@ -495,9 +495,7 @@ def main():
 
     assert not program.complete
     assert not program.moves
-    assert (
-        'unsupported top-level assignment' in program.diagnostics[0]['message']
-    )
+    assert 'outside main()' in program.diagnostics[0]['message']
 
 
 def test_numeric_reassignment_does_not_leave_a_stale_local_waypoint():
@@ -548,7 +546,7 @@ def main():
     program = parse_simple_program(side_effect)
     assert not program.complete
     assert not program.moves
-    assert 'top-level' in program.diagnostics[0]['message']
+    assert 'outside main()' in program.diagnostics[0]['message']
 
     forward_reference = '''
 point = p[x, 0, 0, 0, 0, 0]
