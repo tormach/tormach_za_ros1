@@ -117,7 +117,8 @@ class OperatorMessages:
 
     @staticmethod
     def enabled():
-        rospy.logwarn("Robot enabled.")
+        # Info, not a warning: the operator has nothing to do
+        rospy.loginfo("Robot enabled.")
 
     @staticmethod
     def reset_blocked():

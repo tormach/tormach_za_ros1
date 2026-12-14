@@ -161,7 +161,7 @@ class TestOperatorMessages:
     def test_fixed_messages(self, rospy):
         OperatorMessages.enabled()
         OperatorMessages.reset_blocked()
-        rospy.logwarn.assert_called_once_with('Robot enabled.')
+        rospy.loginfo.assert_called_once_with('Robot enabled.')
         rospy.logerr.assert_called_once_with(
             "Robot can't be enabled. Release the E-stop and make sure the"
             " control cabinet is on, then press Reset."
