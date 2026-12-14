@@ -22,11 +22,14 @@ move_group:
     mode: bio2_memetic
     center_joints_weight: 1.0
 
-  # set large numbers to prevent timeouts
-  # when robot moves with a limited velocity scale
+  # The speed override and feed hold slow down or pause trajectories
+  # after MoveIt has planned them, so MoveIt cannot predict how long
+  # execution takes. Do not let it cancel moves that run longer than
+  # planned. (Raising allowed_execution_duration_scaling and
+  # allowed_goal_duration_margin instead does not work: dynamic
+  # reconfigure clamps them to 10.0 and 30.0 s.)
   trajectory_execution:
-    allowed_execution_duration_scaling: 10000.0
-    allowed_goal_duration_margin: 10000.0
+    execution_duration_monitoring: false
 
 robot_description_kinematics:
   manipulator:
