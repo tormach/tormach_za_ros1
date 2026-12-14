@@ -18,7 +18,11 @@ FramesTabBase {
       var names = [];
       for (var i = 0; i < tableView.selection.selectedIndexes.length; ++i) {
         var index = tableView.selection.selectedIndexes[i];
-        names.push(tableView.model.data(index, FrameTableModel.NameRole));
+        var name = tableView.model.data(index, FrameTableModel.NameRole);
+        if (names.indexOf(name) < 0) {
+          // the selection holds one index per column of a row
+          names.push(name);
+        }
       }
       return names;
     }
@@ -70,7 +74,7 @@ FramesTabBase {
 
   RemoveFramePopup {
     id: removeFramePopup
-    count: tableView.selectedRows.length
+    frameKind: "tool"
     onAccepted: d.removeFrames()
   }
 
@@ -125,7 +129,10 @@ FramesTabBase {
         Layout.fillWidth: true
         text: tableView.selectedRows.length > 1 ? qsTr("Remove Frames") : qsTr("Remove Frame")
         enabled: tableView.selectedRows.length > 0
-        onClicked: removeFramePopup.open()
+        onClicked: {
+          removeFramePopup.names = d.getSelectedFrameNames();
+          removeFramePopup.open();
+        }
         PathPilotToolTip {
           itemId: "msg_remove_frame"
           sidePosition: PathPilotToolTip.Side.Left
