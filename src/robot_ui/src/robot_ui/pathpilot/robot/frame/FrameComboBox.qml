@@ -7,6 +7,7 @@ PathPilotComboBox {
   property QtObject frames: null // Frames type, prevent type conflict
   property string defaultFrameName: "world"
   property var frameModel: [defaultFrameName].concat(frames.frameNames)
+  pinFirstItem: true
 
   readonly property QtObject _d: QtObject {
     id: d

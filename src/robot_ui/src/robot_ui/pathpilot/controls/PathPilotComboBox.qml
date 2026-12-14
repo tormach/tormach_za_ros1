@@ -8,6 +8,8 @@ ComboBox {
   property alias error: textField.error
   property bool readOnly: false
   property int maximumPopupHeight: control.height * 8
+  // keep the first entry (e.g. "none") at the top of the popup while the rest scrolls
+  property bool pinFirstItem: false
   flat: true
   font.pixelSize: Fonts.controls.textField1
   font.family: Fonts.font2
@@ -17,6 +19,10 @@ ComboBox {
     readonly property bool isCurrent: control.currentIndex === index
 
     width: control.width
+    // a pinned first entry is shown above the list instead
+    readonly property bool pinned: control.pinFirstItem && index === 0
+    height: pinned ? 0 : implicitHeight
+    visible: !pinned
     contentItem: Text {
       text: control.textRole ? (Array.isArray(control.model) ? modelData[control.textRole] : model[control.textRole]) : modelData
       color: Colors.black1
@@ -84,7 +90,11 @@ ComboBox {
 
   popup: Popup {
     id: popup
-    property real idealHeight: Math.min(control.maximumPopupHeight, listView.contentHeight)
+    readonly property real pinnedHeight: pinnedItem.visible ? pinnedItem.height : 0
+    // the hidden first list entry would make the list estimate its height as zero:
+    // size a pinned list from the row height, in whole rows
+    readonly property int pinnedListRows: Math.max(0, Math.min(control.count - 1, Math.floor((control.maximumPopupHeight - pinnedHeight) / Math.max(1, pinnedItem.height))))
+    property real idealHeight: pinnedItem.visible ? pinnedHeight + pinnedListRows * pinnedItem.height : Math.min(control.maximumPopupHeight, listView.contentHeight)
     property real idealWidth: control.width
     y: control.height - 1
     implicitWidth: popup.idealWidth * Sizes.scale
@@ -92,21 +102,75 @@ ComboBox {
     padding: 0
     transformOrigin: Item.TopLeft
 
-    ListView {
-      id: listView
+    // a pinned list shows the current entry with its neighbours, in whole rows
+    onOpened: {
+      if (pinnedItem.visible) {
+        listView.positionViewAtIndex(Math.max(1, control.currentIndex - Math.floor(pinnedListRows / 2)), ListView.Beginning);
+      }
+    }
+
+    Item {
       scale: Sizes.scale
       transformOrigin: Item.TopLeft
       height: popup.idealHeight
       width: popup.idealWidth - Sizes.thickBorder * 2
       x: Sizes.thickBorder
-      clip: true
-      model: control.popup.visible ? control.delegateModel : null
-      currentIndex: control.highlightedIndex
-      interactive: true
 
-      ScrollBar.vertical: ScrollBar {
-        snapMode: ScrollBar.SnapAlways
-        policy: listView.height < listView.contentHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+      ItemDelegate {
+        id: pinnedItem
+        visible: control.pinFirstItem && control.count > 0
+        width: parent.width
+        contentItem: Text {
+          text: control.count > 0 ? control.textAt(0) : ""
+          color: Colors.black1
+          font.family: control.font.family
+          font.pixelSize: control.font.pixelSize
+          font.bold: control.currentIndex === 0
+          elide: Text.ElideRight
+          verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+          color: Colors.white1
+
+          Rectangle {
+            anchors.fill: parent
+            anchors.margins: Sizes.thickBorder
+            color: pinnedItem.highlighted ? Colors.cyan1 : "transparent"
+            radius: 2
+          }
+
+          // separates the pinned entry from the scrolling list below
+          Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: Sizes.thinBorder
+            color: Colors.gray4
+          }
+        }
+        highlighted: pinnedItem.hovered || control.highlightedIndex === 0
+
+        onClicked: {
+          control.currentIndex = 0;
+          control.activated(0);
+          popup.close();
+        }
+      }
+
+      ListView {
+        id: listView
+        y: popup.pinnedHeight
+        height: popup.idealHeight - popup.pinnedHeight
+        width: parent.width
+        clip: true
+        model: control.popup.visible ? control.delegateModel : null
+        currentIndex: control.highlightedIndex
+        interactive: true
+
+        ScrollBar.vertical: ScrollBar {
+          snapMode: ScrollBar.SnapAlways
+          policy: listView.height < listView.contentHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
       }
     }
 
