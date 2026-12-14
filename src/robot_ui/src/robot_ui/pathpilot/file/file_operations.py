@@ -7,9 +7,18 @@ from PySide6.QtQml import QmlElement
 
 from .file_utils import get_files_from_qml_data
 
+PROGRAM_EXTENSION = '.py'
+
 QML_IMPORT_NAME = 'pathpilot.file'
 QML_IMPORT_MAJOR_VERSION = 1
 QML_IMPORT_MINOR_VERSION = 0
+
+
+def _same_file(path1, path2):
+    try:
+        return os.path.samefile(path1, path2)
+    except OSError:
+        return False
 
 
 @QmlElement
@@ -77,18 +86,44 @@ class FileOperations(QObject):
                 continue
         return all_ok
 
+    @Slot(str, result=str)
+    def renameTarget(self, new_name):
+        """Name the selected item gets when renamed to new_name.
+
+        A program keeps its .py extension when the user leaves it out, so it stays a program.
+        """
+        items = get_files_from_qml_data(self._files)
+        if len(items) != 1 or not items[0]:
+            return new_name
+        old_path = os.path.join(os.path.expanduser(self._path), items[0])
+        if (
+            items[0].endswith(PROGRAM_EXTENSION)
+            and not os.path.isdir(old_path)
+            and not new_name.endswith(PROGRAM_EXTENSION)
+        ):
+            return new_name + PROGRAM_EXTENSION
+        return new_name
+
     @Slot(str, result=bool)
     def rename(self, new_name):
         items = get_files_from_qml_data(self._files)
         if len(items) != 1:
             return False
         old_name = items[0]
+        new_name = self.renameTarget(new_name)
         abs_old_name = os.path.abspath(
             os.path.expanduser(os.path.join(self._path, old_name))
         )
         abs_new_name = os.path.abspath(
             os.path.expanduser(os.path.join(self._path, new_name))
         )
+        if os.path.lexists(abs_new_name) and not _same_file(
+            abs_old_name, abs_new_name
+        ):
+            rospy.logwarn(
+                f"Could not rename {old_name}: {new_name} already exists"
+            )
+            return False
         try:
             os.rename(abs_old_name, abs_new_name)
         except OSError as e:

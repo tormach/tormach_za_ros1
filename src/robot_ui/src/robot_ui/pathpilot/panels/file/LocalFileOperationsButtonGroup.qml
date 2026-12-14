@@ -52,6 +52,7 @@ RowLayout {
     enabled: pathValid && singleSelection
     onClicked: {
       fileRenamePopup.text = root.selection.files[0];
+      fileRenamePopup.selectBaseName = root.selection.folderCount === 0;
       fileRenamePopup.open();
     }
     PathPilotToolTip {

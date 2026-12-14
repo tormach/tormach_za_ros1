@@ -8,6 +8,8 @@ import pathpilot.controls
 PathPilotPopup {
   id: root
   property alias text: textInput.text
+  // preselect only the base name (without extension) so typing keeps the extension
+  property bool selectBaseName: false
 
   signal accepted(string name)
 
@@ -27,6 +29,20 @@ PathPilotPopup {
 
       Keys.onReturnPressed: okButton.forceActiveFocus()
       Keys.onEnterPressed: okButton.forceActiveFocus()
+
+      onActiveFocusChanged: {
+        if (activeFocus && root.selectBaseName) {
+          // after the text field's own select all
+          Qt.callLater(textInput.selectBaseName);
+        }
+      }
+
+      function selectBaseName() {
+        var extensionStart = textInput.text.lastIndexOf(".");
+        if (extensionStart > 0) {
+          textInput.select(0, extensionStart);
+        }
+      }
     }
   }
 
