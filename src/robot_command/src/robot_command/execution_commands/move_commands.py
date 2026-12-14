@@ -157,6 +157,13 @@ class MoveCommand:
 
     def _handle_move_error_context(self):
         error_code = self._error_context.get_error_context()
+        if error_code == ECResp.SUCCESSFUL:
+            # The controller saw no error, so MoveIt stopped the move
+            # (e.g. execution timeout or preemption); report its outcome
+            raise MoveExecutionError(
+                f'Move execution {self._moveit.execution_status_text.lower()}: '
+                f'{self._moveit.execution_message}'
+            )
         exc_type = self.error_context_exception_map.get(
             error_code, MoveExecutionError
         )
