@@ -24,6 +24,10 @@ PathPilotTableView {
     readonly property real nameFieldWidth: 80
     readonly property real modelTypeFieldWidth: 100
 
+    function isActive(name) {
+      return root.frames !== null && name === root.frames.activeFrame;
+    }
+
     function renameFrame(oldName, newName) {
       frames.renameFrame(oldName, newName);
     }
@@ -94,6 +98,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
         onClicked: droField.forceActiveFocus()
 
         PathPilotDroField {
@@ -141,6 +146,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
         onClicked: droField.forceActiveFocus()
 
         PathPilotDroField {
@@ -188,6 +194,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
         onClicked: textField.forceActiveFocus()
 
         PathPilotTextField {
@@ -233,6 +240,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
         onClicked: textField.forceActiveFocus()
 
         PathPilotTextField {
@@ -308,6 +316,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
         onClicked: d.updateFrameModelType(model.name, model.pose, model.modelType)
 
         Text {
@@ -326,6 +335,7 @@ PathPilotTableView {
       PathPilotTableViewDelegateBase {
         id: item
         table: root
+        highlighted: d.isActive(model.name)
 
         Text {
           anchors.fill: parent
