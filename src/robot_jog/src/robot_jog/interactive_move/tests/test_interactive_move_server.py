@@ -18,6 +18,7 @@ from robot_jog_msgs.msg import JogExecute
 from sensor_msgs.msg import JointState
 
 import robot_common.joint_urdf
+from robot_jog.interactive_move.interactive_move_base import JogStatus
 from robot_command.interfaces import moveit_interface
 from robot_command import interfaces
 
@@ -382,3 +383,238 @@ def test_move_is_aborted_when_max_vel_is_zero(move):
 
     assert move._failed is True
     assert move._failed_pub.publish.call_count == 1
+
+
+# --- why a jog was refused or stopped early (jog/status) ---
+
+LIMITS = {f'joint_{i}': (-2.0, 2.0) for i in range(1, 7)}
+JOINT_NAMES = sorted(LIMITS)
+
+
+def patch_limits(move):
+    from robot_jog.interactive_move.interactive_move_server import JointLimit
+
+    move._free_joints = {n: JointLimit(*v) for n, v in LIMITS.items()}
+    offset = 0.01
+    move._joint_limits = {
+        n: JointLimit(lo + offset, hi - offset)
+        for n, (lo, hi) in LIMITS.items()
+    }
+    move._moveit.goal_joint_tolerance = 0.001
+
+
+def pose_at(x):
+    pose = Pose()
+    pose.position.x = x
+    pose.orientation.w = 1.0
+    return pose
+
+
+def plan_from(start, end):
+    from moveit_msgs.msg import RobotTrajectory
+    from trajectory_msgs.msg import JointTrajectoryPoint
+
+    plan = RobotTrajectory()
+    plan.joint_trajectory.joint_names = JOINT_NAMES
+    plan.joint_trajectory.points = [
+        JointTrajectoryPoint(positions=start),
+        JointTrajectoryPoint(positions=end),
+    ]
+    return plan
+
+
+def run_jog(move, plan, planning_succeeded=True):
+    """plan, then (if planned) execute to completion"""
+    import time
+
+    move._active = True
+    move._planning_start_time = time.time()
+    move._planners = []
+    move._current_planner_index = 0
+    move._moveit.planning_status = (
+        GoalStatus.SUCCEEDED if planning_succeeded else GoalStatus.ABORTED
+    )
+    error = MagicMock(error_message='Failed')
+    move._moveit.planning_result = (planning_succeeded, plan, 0.0, error)
+    move._on_planning_active_changed(False)
+    if planning_succeeded:
+        move._moveit.execution_status = GoalStatus.SUCCEEDED
+        move._on_execution_active_changed(False)
+
+
+def published_status(move):
+    return move._status_pub.publish.call_args[0][0].data
+
+
+def test_jog_is_blocked_when_a_joint_is_past_its_limit(move):
+    patch_limits(move)
+    patch_params({move.JOGRATE_PARAM: 1.0, move.MAXVEL_SCALE_PARAM: 1.0})
+    patch_moveit_joints(
+        move, JOINT_NAMES, [0.0, 0.0, 0.0, 0.0, -2.2, 0.0], 0.001
+    )
+    move._targets = [[0.0] * 6]
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._failed is True
+    assert move._active is False
+    assert published_status(move) == JogStatus.JOINT_LIMIT
+    assert 'J5' in move._status_message
+
+
+def test_continuous_cartesian_jog_cut_short_near_singularity(move):
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
+    move._ik.pose_has_solution = lambda _: True
+
+    run_jog(move, plan_from([0.0] * 6, [0.3] * 6))
+
+    assert move._completed is True
+    assert published_status(move) == JogStatus.SINGULARITY
+
+
+def test_continuous_cartesian_jog_cut_short_at_reach_limit(move):
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
+    move._ik.pose_has_solution = lambda _: False
+
+    run_jog(move, plan_from([0.0] * 6, [0.3] * 6))
+
+    assert published_status(move) == JogStatus.OUT_OF_REACH
+
+
+def test_continuous_cartesian_jog_cut_short_at_joint_limit(move):
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
+    move._ik.pose_has_solution = lambda _: True
+
+    run_jog(move, plan_from([0.0] * 6, [0.0, 0.0, 1.99, 0.0, 0.0, 0.0]))
+
+    assert published_status(move) == JogStatus.JOINT_LIMIT
+    assert 'J3' in move._status_message
+
+
+def test_cartesian_jog_reaching_its_target_reports_nothing(move):
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.4)
+
+    run_jog(move, plan_from([0.0] * 6, [0.3] * 6))
+
+    assert move._completed is True
+    assert move._status_pub.publish.call_count == 0
+
+
+def test_released_cut_short_jog_reports_nothing(move):
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
+    move._ik.pose_has_solution = lambda _: True
+    move._active = True
+    move._planning_start_time = 0.0
+    move._moveit.planning_status = GoalStatus.SUCCEEDED
+    move._moveit.planning_result = (
+        True,
+        plan_from([0.0] * 6, [0.3] * 6),
+        0.0,
+        None,
+    )
+    move._on_planning_active_changed(False)
+    move._stop_waiting = True
+    move._moveit.execution_status = GoalStatus.PREEMPTED
+    move._on_execution_active_changed(False)
+
+    assert move._status_pub.publish.call_count == 0
+
+
+def test_cartesian_jog_that_cannot_plan_is_reported(move):
+    patch_limits(move)
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.0)
+    move._ik.pose_has_solution = lambda _: True
+
+    run_jog(move, None, planning_succeeded=False)
+
+    assert move._failed is True
+    assert published_status(move) == JogStatus.SINGULARITY
+    assert 'blocked' in move._status_message
+
+
+def test_step_jog_to_unreachable_target_is_reported(move):
+    patch_limits(move)
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._targets = [pose_at(2.0)]
+    move._continuous = False
+    move._ik.pose_has_solution = lambda _: False
+
+    run_jog(move, None, planning_succeeded=False)
+
+    assert published_status(move) == JogStatus.OUT_OF_REACH
+
+
+def test_continuous_joint_jog_to_limit_is_reported(move):
+    patch_limits(move)
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    req = SetJointsRequest(joint_names=['joint_5'], values=[1.0])
+    move._jog_continuous_set_joints(req)
+
+    run_jog(move, plan_from([0.0] * 6, move._targets[0]))
+
+    assert published_status(move) == JogStatus.JOINT_LIMIT
+    assert 'J5' in move._status_message
+
+
+def test_status_is_cleared_when_a_new_target_is_set(move):
+    patch_limits(move)
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._set_status(JogStatus.SINGULARITY, 'blocked')
+    req = SetJointsRequest(joint_names=['joint_1'], values=[0.1])
+    move._jog_offset_set_joints(req)
+
+    assert published_status(move) == JogStatus.OK
+    assert move._status_message == ''
+
+
+@pytest.mark.parametrize('pressed_again', [False, True])
+def test_jog_released_during_slow_planning_is_reported(move, pressed_again):
+    import time
+
+    move._targets = [pose_at(0.4)]
+    move._active = True
+    move._stop_waiting = True
+    move._start_waiting = pressed_again
+    move._total_planning_time = 0.0
+    move._planning_start_time = time.time() - 2.0 * move.SLOW_PLANNING_S
+    move._on_planning_active_changed(False)
+
+    assert move._active is False
+    assert bool(move._status_message) is not pressed_again
+
+
+def test_step_jog_to_unreachable_target_is_refused_before_planning(move):
+    patch_limits(move)
+    patch_params(
+        {
+            move.JOGRATE_PARAM: 1.0,
+            move.MAXVEL_SCALE_PARAM: 1.0,
+            '/robot_description_planning/cartesian_limits/max_trans_vel': 1.0,
+        }
+    )
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._targets = [pose_at(2.0)]
+    move._continuous = False
+    move._ik.pose_has_solution = lambda _: False
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._failed is True
+    assert move._active is False
+    assert published_status(move) == JogStatus.OUT_OF_REACH

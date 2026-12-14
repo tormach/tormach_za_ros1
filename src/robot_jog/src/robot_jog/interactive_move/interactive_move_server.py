@@ -2,14 +2,18 @@ import time
 from collections import namedtuple
 from copy import deepcopy
 from functools import partial
-from math import pi, radians
+from math import acos, degrees, pi, radians, sqrt
 from threading import Timer, Lock
 
 import rospy
 import tf2_ros
 from PyKDL import Rotation
 from actionlib_msgs.msg import GoalStatus
-from tf.transformations import euler_from_quaternion, quaternion_from_euler
+from tf.transformations import (
+    euler_from_quaternion,
+    quaternion_from_euler,
+    quaternion_slerp,
+)
 from tf2_geometry_msgs import transform_to_kdl
 from tf_conversions import posemath
 from geometry_msgs.msg import Pose
@@ -26,11 +30,11 @@ from robot_jog_msgs.srv import (
     SetJointsResponse,
 )
 from robot_jog_msgs.msg import JogExecute
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Int8
 
 from robot_common import joint_urdf
 from robot_common.tools import get_param
-from .interactive_move_base import InteractiveMoveBase
+from .interactive_move_base import InteractiveMoveBase, JogStatus
 
 
 class TargetType:
@@ -53,6 +57,18 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
     JOG_MAX_ANGULAR_VELOCITY = radians(30)  # rad/s
     # distance of the target of a continuous linear jog, m
     JOG_CONTINUOUS_DISTANCE = 0.4
+    # a joint this close to its limit (rad) is what stopped a jog
+    JOINT_LIMIT_MARGIN = radians(2.0)
+    # a joint further than this past its limit (rad) blocks planning
+    JOINT_LIMIT_VIOLATION = 1e-4
+    # a jog that ends this close to its target pose reached it
+    TARGET_POSITION_TOLERANCE = 0.0005  # m
+    TARGET_ORIENTATION_TOLERANCE = radians(0.5)
+    # step beyond the stop pose of a Cartesian jog checked for reachability
+    REACH_PROBE_DISTANCE = 0.005  # m
+    REACH_PROBE_ANGLE = radians(2.0)
+    # tell the user when a jog is released after planning this long (s)
+    SLOW_PLANNING_S = 1.0
 
     def __init__(self):
         super().__init__()
@@ -84,6 +100,10 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._targets = [None]  # stores 1 or more targets
         self._continuous = False
         self._rotation_jog = False
+        self._jogged_joints = []  # joints a joint jog moves
+        self._stop_reason = None  # (status, message) if the plan stops early
+        self._status = JogStatus.OK
+        self._status_message = ''
         self._planning_frame = self._moveit.pose_reference_frame
         self._tool_frame = self._moveit.tool_reference_frame
 
@@ -182,6 +202,12 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._completed_pub = rospy.Publisher(
             self.JOG_COMPLETED_TOPIC, Bool, latch=True, queue_size=1
         )
+        self._status_pub = rospy.Publisher(
+            self.JOG_STATUS_TOPIC, Int8, latch=True, queue_size=1
+        )
+        self._status_message_pub = rospy.Publisher(
+            self.JOG_STATUS_MESSAGE_TOPIC, String, latch=True, queue_size=1
+        )
 
     def shutdown(self):
         self._moveit.shutdown()
@@ -228,6 +254,13 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._set_failed(True)
             return
         vel *= min(maxvel, 1.0)
+        # refuse at once what no planner can do, instead of failing silently
+        # or after seconds of planning
+        reason = self._safe_reason(self._start_refusal_reason)
+        if reason:
+            self._set_status(*reason)
+            self._set_failed(True)
+            return
         self._moveit.max_velocity_scaling_factor = vel
         self._moveit.max_acceleration_scaling_factor = accel
 
@@ -244,6 +277,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._planners.append(self._moveit.FREE_MOVE_PLANNER)
         self._current_planner_index = 0
         self._total_planning_time = 0.0
+        self._stop_reason = None
 
         self._set_active(True)
         # TODO: consider changing to a service call
@@ -501,11 +535,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             partial(self._offset_modify_pose, req=req), req.frame_name
         )
         if success:
-            self._set_failed(False)
-            self._set_completed(False)
-            self._targets = ros_poses
-            self._continuous = False
-            self._rotation_jog = self._is_rotation_jog(req)
+            self._set_pose_targets(ros_poses, req, continuous=False)
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_absolute_set_pose(self, req):
@@ -513,11 +543,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             partial(self._absolute_modify_pose, req=req), req.frame_name
         )
         if success:
-            self._set_failed(False)
-            self._set_completed(False)
-            self._targets = ros_poses
-            self._continuous = False
-            self._rotation_jog = self._is_rotation_jog(req)
+            self._set_pose_targets(ros_poses, req, continuous=False)
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_continuous_set_pose(self, req):
@@ -525,12 +551,17 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             partial(self._jog_modify_pose, req=req), req.frame_name
         )
         if success:
-            self._set_failed(False)
-            self._set_completed(False)
-            self._targets = ros_poses
-            self._continuous = True
-            self._rotation_jog = self._is_rotation_jog(req)
+            self._set_pose_targets(ros_poses, req, continuous=True)
         return SetPoseResponse(success=success, is_current=is_current)
+
+    def _set_pose_targets(self, ros_poses, req, continuous):
+        self._set_failed(False)
+        self._set_completed(False)
+        self._set_status(JogStatus.OK)
+        self._targets = ros_poses
+        self._continuous = continuous
+        self._rotation_jog = self._is_rotation_jog(req)
+        self._jogged_joints = []
 
     def _jog_offset_check_pose_reachable(self, req):
         ros_poses, success, is_current = self._prepare_pose(
@@ -548,7 +579,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             success = self._ik.pose_has_solution(ros_poses[-1], req.frame_name)
         return CheckPoseResponse(success=success, is_current=is_current)
 
-    def _set_joints(self, req, modify_joints, continuous):
+    def _set_joints(self, req, modify_joints, continuous, jog=True):
         joint_state = self._joints_to_pose.get_current_joint_state()
         names = joint_state.name
         values = list(joint_state.position)
@@ -561,8 +592,15 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         )
         self._set_failed(False)
         self._set_completed(False)
+        self._set_status(JogStatus.OK)
         self._continuous = continuous
         self._targets = [values]
+        # joints the jog moves, to tell the user when one stops at its limit
+        self._jogged_joints = (
+            [n for n, v in jv.items() if v != 0.0 and n in self._free_joints]
+            if jog
+            else []
+        )
         return SetJointsResponse(success=True, is_current=is_current)
 
     def _jog_offset_set_joints(self, req):
@@ -582,7 +620,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             for i, name in enumerate(names):
                 values[i] = jv.get(name, values[i])
 
-        return self._set_joints(req, modify_joints, False)
+        return self._set_joints(req, modify_joints, False, jog=False)
 
     def _jog_continuous_set_joints(self, req):
         def modify_joints(values, names, jv):
@@ -611,6 +649,215 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._completed = value
         self._completed_pub.publish(Bool(data=value))
         rospy.logdebug(f'Set completed {value}')
+
+    def _set_status(self, status, message='', warn=True):
+        """Tell the UI why a jog was refused or stopped early (LED + text)"""
+        if (status, message) == (self._status, self._status_message):
+            return
+        self._status = status
+        self._status_message = message
+        self._status_message_pub.publish(String(data=message))
+        self._status_pub.publish(Int8(data=status))
+        if message:
+            (rospy.logwarn if warn else rospy.loginfo)(message)
+
+    @staticmethod
+    def _joint_label(name):
+        return name.replace('joint_', 'J')
+
+    def _joints_at_limit(self, joints, names):
+        """names of the joints in `names` at (or past) a joint limit"""
+        at_limit = []
+        for name in names:
+            limit = self._free_joints.get(name)
+            if limit is None or name not in joints:
+                continue
+            value = joints[name]
+            if (
+                value <= limit.minimum + self.JOINT_LIMIT_MARGIN
+                or value >= limit.maximum - self.JOINT_LIMIT_MARGIN
+            ):
+                at_limit.append(name)
+        return at_limit
+
+    def _current_joints(self):
+        state = self._joints_to_pose.get_current_joint_state()
+        return dict(zip(state.name, state.position))
+
+    def _joints_past_limits_message(self):
+        """a message if the robot stands outside a joint limit, else ''"""
+        for name, value in self._current_joints().items():
+            limit = self._free_joints.get(name)
+            if limit is None:
+                continue
+            if value < limit.minimum - self.JOINT_LIMIT_VIOLATION:
+                bound = limit.minimum
+            elif value > limit.maximum + self.JOINT_LIMIT_VIOLATION:
+                bound = limit.maximum
+            else:
+                continue
+            return (
+                f'Jog blocked: {self._joint_label(name)} is past its joint'
+                f' limit ({degrees(value):.1f} deg, limit {degrees(bound):.1f}).'
+                f' Move it back with an MDI movej.'
+            )
+        return ''
+
+    @staticmethod
+    def _pose_distance(a, b):
+        """(position distance in m, rotation angle in rad) between poses"""
+        pa, pb = a.position, b.position
+        distance = sqrt(
+            (pa.x - pb.x) ** 2 + (pa.y - pb.y) ** 2 + (pa.z - pb.z) ** 2
+        )
+        qa, qb = a.orientation, b.orientation
+        dot = abs(qa.x * qb.x + qa.y * qb.y + qa.z * qb.z + qa.w * qb.w)
+        return distance, 2.0 * acos(min(1.0, dot))
+
+    def _probe_pose(self, pose, target):
+        """a pose a small step from `pose` toward `target`"""
+        distance, angle = self._pose_distance(pose, target)
+        fraction = 1.0
+        if distance > 0.0:
+            fraction = min(fraction, self.REACH_PROBE_DISTANCE / distance)
+        if angle > 0.0:
+            fraction = min(fraction, self.REACH_PROBE_ANGLE / angle)
+        probe = deepcopy(pose)
+        for axis in 'xyz':
+            start = getattr(pose.position, axis)
+            end = getattr(target.position, axis)
+            setattr(probe.position, axis, start + fraction * (end - start))
+        q0, q1 = (
+            [p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w]
+            for p in (pose, target)
+        )
+        o = probe.orientation
+        o.x, o.y, o.z, o.w = quaternion_slerp(q0, q1, fraction)
+        return probe
+
+    def _next_pose_target(self, pose):
+        """the pose target the jog was heading to when it stopped at `pose`"""
+        # rotation jogs go through intermediate targets; past the first one
+        # the last target is less than half a turn away
+        _, angle = self._pose_distance(pose, self._targets[-1])
+        if len(self._targets) > 1 and angle > 0.9 * pi:
+            return self._targets[0]
+        return self._targets[-1]
+
+    def _cartesian_stop_reason(self, joints, moved):
+        """(status, message) for a Cartesian jog that stopped at `joints`"""
+        what = 'stopped' if moved else 'blocked'
+        at_limit = self._joints_at_limit(joints, list(self._free_joints))
+        if at_limit:
+            labels = ', '.join(self._joint_label(n) for n in at_limit)
+            return (
+                JogStatus.JOINT_LIMIT,
+                f'Cartesian jog {what}: {labels} at its joint limit.'
+                f' Use joint jog to move {labels} away.',
+            )
+        pose = self._joints_to_pose.get_pose_from_joint_values(
+            [joints[n] for n in list(self._free_joints)]
+        )
+        target = self._next_pose_target(pose)
+        if not self._ik.pose_has_solution(self._probe_pose(pose, target)):
+            return (
+                JogStatus.OUT_OF_REACH,
+                f'Cartesian jog {what}: out of reach in this direction.'
+                f' Jog another way or use joint jog.',
+            )
+        return (
+            JogStatus.SINGULARITY,
+            f'Cartesian jog {what} near a singularity.'
+            f' Use joint jog to move away from it.',
+        )
+
+    def _joint_stop_reason(self, joints):
+        at_limit = self._joints_at_limit(joints, self._jogged_joints)
+        if not at_limit:
+            return None
+        labels = ', '.join(self._joint_label(n) for n in at_limit)
+        # reaching a limit with a joint jog is expected: log it as info
+        return (
+            JogStatus.JOINT_LIMIT,
+            f'Jog stopped: {labels} at its joint limit.',
+            False,
+        )
+
+    def _plan_stop_reason(self, plan):
+        """(status, message[, warn]) if the planned jog stops short of
+        its target because of a limit, else None"""
+        trajectory = plan.joint_trajectory
+        joints = dict(
+            zip(trajectory.joint_names, trajectory.points[-1].positions)
+        )
+        if not isinstance(self._targets[-1], Pose):
+            return self._joint_stop_reason(joints)
+        if not self._continuous:
+            return None  # step jogs reach their target or fail to plan
+        pose = self._joints_to_pose.get_pose_from_joint_values(
+            [joints[n] for n in list(self._free_joints)]
+        )
+        distance, angle = self._pose_distance(pose, self._targets[-1])
+        if (
+            distance < self.TARGET_POSITION_TOLERANCE
+            and angle < self.TARGET_ORIENTATION_TOLERANCE
+        ):
+            return None
+        start = dict(
+            zip(trajectory.joint_names, trajectory.points[0].positions)
+        )
+        moved = any(
+            abs(joints[n] - start[n]) > self._moveit.goal_joint_tolerance
+            for n in self._free_joints
+        )
+        return self._cartesian_stop_reason(joints, moved)
+
+    def _start_refusal_reason(self):
+        """(status, message) if the jog cannot be planned, else None"""
+        # the planner rejects any start state outside the joint limits
+        message = self._joints_past_limits_message()
+        if message:
+            return JogStatus.JOINT_LIMIT, message
+        if self._target_out_of_reach():
+            return self._OUT_OF_REACH_REFUSAL
+        return None
+
+    _OUT_OF_REACH_REFUSAL = (
+        JogStatus.OUT_OF_REACH,
+        'Jog refused: the target is out of reach.'
+        ' Use a smaller step or jog in another direction.',
+    )
+
+    def _target_out_of_reach(self):
+        # continuous jogs aim far ahead and stop where the robot can't go on
+        return (
+            not self._continuous
+            and isinstance(self._targets[-1], Pose)
+            and not self._ik.pose_has_solution(self._targets[-1])
+        )
+
+    def _refusal_reason(self, error_message):
+        """(status, message) for a jog no planner could plan"""
+        joints = self._current_joints()
+        if isinstance(self._targets[-1], Pose):
+            if self._target_out_of_reach():
+                return self._OUT_OF_REACH_REFUSAL
+            return self._cartesian_stop_reason(joints, moved=False)
+        reason = self._joint_stop_reason(joints)
+        if reason:
+            return reason
+        return (
+            JogStatus.OK,
+            f'Jog refused: no motion plan found ({error_message}).',
+        )
+
+    def _safe_reason(self, get_reason, *args):
+        """a stop reason; never let the diagnosis break jogging"""
+        try:
+            return get_reason(*args)
+        except Exception as e:  # noqa: B902 service and lookup errors
+            rospy.logdebug(f'Could not find why the jog stopped: {e}')
+            return None
 
     def _start_stop_timer(self):
         self._stop_stop_timer()
@@ -641,6 +888,8 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             return
 
         if self._moveit.execution_status == GoalStatus.SUCCEEDED:
+            if self._stop_reason:
+                self._set_status(*self._stop_reason)
             self._set_active(False)
             self._set_completed(True)
             rospy.loginfo("move completed")
@@ -667,6 +916,17 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                 self._set_active(False)
                 self._stop_waiting = False
                 rospy.loginfo("aborted planning")
+                # unless the user already pressed again
+                if (
+                    self._total_planning_time > self.SLOW_PLANNING_S
+                    and not self._start_waiting
+                ):
+                    self._set_status(
+                        JogStatus.OK,
+                        f'Jog released while still planning'
+                        f' ({self._total_planning_time:.1f} s, slow near a'
+                        f' singularity). Hold until the robot moves.',
+                    )
                 return
 
             _success, plan, _, error_details = self._moveit.planning_result
@@ -674,14 +934,26 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                 rospy.loginfo(
                     f"planning succeeded in {self._total_planning_time}s"
                 )
+                self._stop_reason = self._safe_reason(
+                    self._plan_stop_reason, plan
+                )
                 self._moveit.execute(plan, wait=False)
                 return
 
         if not self._plan_next():
-            rospy.logwarn(
+            rospy.logdebug(
                 f"Could not find planning solution,"
                 f" tried {self._total_planning_time:.3f}s,"
                 f"{error_details.error_message}"
+            )
+            reason = self._safe_reason(
+                self._refusal_reason, error_details.error_message
+            )
+            self._set_status(
+                *(
+                    reason
+                    or (JogStatus.OK, 'Jog refused: no motion plan found.')
+                )
             )
             self._set_active(False)
             self._set_failed(True)
