@@ -54,6 +54,10 @@ PathPilotPanel {
           Logging.log(qsTr("Robot must be powered on before starting a program."), LogLevel.Warn);
           return;
         }
+        if (Handlers.program.programError) {
+          Logging.log(qsTr("Clear the error with RESET first."), LogLevel.Warn);
+          return;
+        }
         if (Handlers.app.activePanel !== Panels.MainPanel) {
           Logging.log(qsTr("Cannot start program while not on Main screen"), LogLevel.Warn);
           return;
