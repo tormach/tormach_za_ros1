@@ -314,3 +314,81 @@ def test_program_loader_adds_exception_handler_to_try_except(
     )
     assert try_node is not None
     assert isinstance(try_node.handlers[0], ast.ExceptHandler)
+
+
+@pytest.fixture
+def single_block_program(tmpdir):
+    source = '''\
+"""Docstring"""
+from robot_command.rpl import *
+
+set_units("mm", "deg")
+SPEED = 100
+
+
+def setup():
+    # comment
+    change_user_frame("table")
+    set_digital_out(1, True)
+
+
+def main():
+    """Docstring"""
+    setup()
+    waypoint = p[0, 0, 0, 0, 0, 0]
+    for target in [waypoint, p[1, 0, 0, 0, 0, 0]]:
+        movel(target, velocity=SPEED)
+    if input("Continue?"):
+        sleep(0.5)
+    with user_frame("table"):
+        movej(waypoint)
+    x = notify("done")
+'''
+    return save_program(tmpdir, source)
+
+
+def single_block_stops(program):
+    """Line numbers of the helper calls, each with its single block stop flag."""
+    loader = ProgramLoader(interpreter='test')
+    loader.load_program(program)
+    stops = {}
+    for node in ast.walk(loader.tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == '_query_status_helper'
+        ):
+            stops[node.args[1].n] = node.args[3].value
+    return stops
+
+
+def test_single_block_stops_only_before_commands_with_effects(
+    single_block_program,
+):
+    stops = single_block_stops(single_block_program)
+
+    assert sorted(line for line, stop in stops.items() if stop) == [
+        11,  # set_digital_out
+        19,  # movel
+        20,  # if input(...)
+        21,  # sleep
+        23,  # movej
+        24,  # x = notify(...)
+    ]
+    # docstrings, settings, assignments, calls of program functions and loops, with blocks
+    assert not any(stops[line] for line in (1, 4, 5, 10, 15, 16, 17, 18, 22))
+
+
+def test_is_single_block_stop_finds_nested_calls_by_rpl_name():
+    def stop(source):
+        return robot_command.program_interpreter.loader.is_single_block_stop(
+            ast.parse(source).body[0]
+        )
+
+    assert stop('print(movel(p))')
+    assert not stop('time.sleep(1)')
+    assert stop('[movel(t) for t in targets]')
+    assert not stop('while True:\n    movel(p)')
+    assert not stop('def f():\n    movel(p)')
+    assert not stop('set_path_blending(True, 0.01)')
+    assert not stop('movel_target = get_pose()')

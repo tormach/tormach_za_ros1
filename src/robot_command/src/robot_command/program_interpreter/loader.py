@@ -11,9 +11,60 @@ from .shared import INTERPRETER_PROCESS_NAME
 from .internal_exceptions import ProgramExit
 
 
-def _query_status_helper(process, line_number, filename):
+# Single block stops before a statement that calls one of these commands: commands that act on
+# the robot or the cell (motion, outputs, gripper, other machines), wait, or need the operator.
+# Settings and data (units, frames, blending, params, waypoints) and queries take effect at the
+# next of these commands, so single block runs them without a stop, like imports, definitions,
+# comments, assignments and other plain Python.
+SINGLE_BLOCK_COMMANDS = frozenset(
+    (
+        'movel',
+        'movej',
+        'movef',
+        'movec',
+        'probel',
+        'execute_trajectory',
+        'run_gcode',
+        'set_digital_out',
+        'actuate_gripper',
+        'sleep',
+        'sync',
+        'notify',
+        'input',
+        'pause',
+        'pathpilot_mdi',
+        'pathpilot_cycle_start',
+        'pathpilot_abort',
+    )
+)
+
+# fields of compound statements that hold statements with their own helper calls
+_STATEMENT_FIELDS = ('body', 'orelse', 'finalbody', 'handlers')
+
+
+def _query_status_helper(process, line_number, filename, step_stop=True):
     process.report_position((line_number, filename))
-    process.spin_from_injected()
+    process.spin_from_injected(step_stop)
+
+
+def is_single_block_stop(node):
+    """True if the statement calls a single block command (by its RPL name, so time.sleep() is
+    not one). Of a compound statement (if, while, for, with, def) only its own expressions count,
+    the statements in its body have their own helper calls."""
+    for field, value in ast.iter_fields(node):
+        if field in _STATEMENT_FIELDS:
+            continue
+        for item in value if isinstance(value, list) else [value]:
+            if not isinstance(item, ast.AST):
+                continue
+            for sub in ast.walk(item):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id in SINGLE_BLOCK_COMMANDS
+                ):
+                    return True
+    return False
 
 
 def _update_reload_required_helper(process):
@@ -194,6 +245,7 @@ class ProgramLoader:
                     ast.Name(id=INTERPRETER_PROCESS_NAME, ctx=ast.Load()),
                     ast.Num(n=node_.lineno),
                     ast.Str(s=path),
+                    ast.Constant(value=is_single_block_stop(node_)),
                 ],
                 keywords=[],
             )
