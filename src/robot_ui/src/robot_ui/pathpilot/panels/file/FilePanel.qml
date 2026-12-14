@@ -199,7 +199,7 @@ FilePanelBase {
           enabled: mainFilePanel.selection.programSelected
           implicitWidth: 160
           text: qsTr("Edit Program")
-          onClicked: ApplicationHelpers.runSystemCommand(Config.user.codeEditor + " \"" + mainFilePanel.selection.programPath + "\"")
+          onClicked: ApplicationHelpers.runCodeEditor(Config.user.codeEditor, mainFilePanel.selection.programPath, root.homePath)
 
           PathPilotToolTip {
             itemId: "msg_edit_program"
