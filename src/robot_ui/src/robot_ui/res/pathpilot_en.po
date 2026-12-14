@@ -317,10 +317,16 @@ msgid "msg_copy_pp_to_external_tooltip"
 msgstr "Copy file from PathPilot to Hub or USB."
 
 msgid "msg_create_new_folder_text"
-msgstr "New"
+msgstr "New Folder"
 
 msgid "msg_create_new_folder_tooltip"
 msgstr "Create new folder"
+
+msgid "msg_new_program_file_text"
+msgstr "New Program"
+
+msgid "msg_new_program_file_tooltip"
+msgstr "Create an empty program in this folder and load it"
 
 msgid "msg_raname_file_text"
 msgstr "Rename"

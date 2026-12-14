@@ -46,6 +46,7 @@ PathPilotPopup {
 
   FileNamePopup {
     id: newFolderPopup
+    title: qsTr("New Folder")
     scale: root.scale
     onAccepted: function (name) {
       fileOperations.createFolder(name);

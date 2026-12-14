@@ -52,8 +52,8 @@ RowLayout {
   }
 
   PathPilotIconButton {
-    implicitWidth: 150
-    text: qsTr("New")
+    implicitWidth: 180
+    text: qsTr("New Folder")
     icon_: Icons.filepanel.folder
     enabled: root.pathValid
     onClicked: newFolderPopup.open()
@@ -124,6 +124,7 @@ RowLayout {
 
   FileNamePopup {
     id: newFolderPopup
+    title: qsTr("New Folder")
     onAccepted: function (name) {
       if (!fileOperations.createFolder(name)) {
         Logging.log(qsTr("Couldn't create folder %1").arg(name), LogLevel.Error);

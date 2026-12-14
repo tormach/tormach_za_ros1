@@ -38,6 +38,37 @@ def test_creating_new_folder_that_already_exists_fails(directory):
     assert result is False
 
 
+def test_new_program_path_adds_py(directory):
+    operations = FileOperations(path=str(directory))
+
+    path = operations.newProgramPath('new_program')
+
+    assert path == os.path.join(str(directory), 'new_program.py')
+
+
+def test_new_program_path_keeps_py(directory):
+    operations = FileOperations(path=str(directory))
+
+    path = operations.newProgramPath('new_program.py')
+
+    assert path == os.path.join(str(directory), 'new_program.py')
+
+
+@pytest.mark.parametrize('name', ['file1', 'file1.py', 'subdir.py'])
+def test_new_program_path_is_empty_when_name_exists(directory, name):
+    directory.mkdir('subdir.py')
+    operations = FileOperations(path=str(directory))
+
+    assert operations.newProgramPath(name) == ''
+
+
+@pytest.mark.parametrize('name', ['', '.py', 'a/b'])
+def test_new_program_path_is_empty_for_invalid_name(directory, name):
+    operations = FileOperations(path=str(directory))
+
+    assert operations.newProgramPath(name) == ''
+
+
 def test_deleting_file_and_folder_selection_works(directory):
     operations = FileOperations(path=str(directory))
     operations.files = ['subdir', 'file2.py']

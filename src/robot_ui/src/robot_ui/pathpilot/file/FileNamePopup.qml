@@ -10,10 +10,19 @@ PathPilotPopup {
   property alias text: textInput.text
   // preselect only the base name (without extension) so typing keeps the extension
   property bool selectBaseName: false
+  property string title: ""
 
   signal accepted(string name)
 
   onOpened: textInput.forceActiveFocus()
+
+  PathPilotLabel {
+    visible: root.title !== ""
+    text: root.title
+    font.family: Fonts.font2
+    font.pixelSize: Fonts.filePanel.size1
+    font.bold: true
+  }
 
   RowLayout {
     PathPilotLabel {

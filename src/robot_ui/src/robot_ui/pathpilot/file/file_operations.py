@@ -65,6 +65,24 @@ class FileOperations(QObject):
         else:
             return True
 
+    @Slot(str, result=str)
+    def newProgramPath(self, name):
+        """Absolute path for a new program called name in the current folder.
+
+        Adds the .py extension when name leaves it out. Returns an empty string when
+        the name is empty or a file or folder with that name already exists.
+        """
+        if not name or name in (PROGRAM_EXTENSION, '.', '..') or '/' in name:
+            return ''
+        if not name.endswith(PROGRAM_EXTENSION):
+            name += PROGRAM_EXTENSION
+        abs_path = os.path.abspath(
+            os.path.join(os.path.expanduser(self._path), name)
+        )
+        if os.path.lexists(abs_path):
+            return ''
+        return abs_path
+
     @Slot(result=bool)
     def deleteAll(self):
         all_ok = True

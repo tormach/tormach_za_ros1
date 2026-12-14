@@ -1,4 +1,5 @@
 import os
+import rospy
 import yaml
 from enum import IntEnum, auto
 
@@ -113,18 +114,23 @@ class ProgramTemplateItem(QObject):
         self._path = value
         self.pathChanged.emit(value)
 
-    @Slot(str)
+    @Slot(str, result=bool)
     def apply(self, target_path):
         name, _ = os.path.splitext(os.path.basename(target_path))
         source_path = os.path.join(self._path, PROGRAM_FILE_NAME)
 
-        with open(source_path) as f:
-            data = f.read()
-        data = data.replace(
-            'program_name', name
-        )  # NOTE: it might be pretty cool to use Jinja 2 here
-        with open(target_path, 'w') as f:
-            f.write(data)
+        try:
+            with open(source_path) as f:
+                data = f.read()
+            data = data.replace(
+                'program_name', name
+            )  # NOTE: it might be pretty cool to use Jinja 2 here
+            with open(target_path, 'w') as f:
+                f.write(data)
+        except OSError as e:
+            rospy.logwarn(f"Could not create program from template: {e}")
+            return False
+        return True
 
 
 QML_IMPORT_NAME = 'pathpilot.robot.program'

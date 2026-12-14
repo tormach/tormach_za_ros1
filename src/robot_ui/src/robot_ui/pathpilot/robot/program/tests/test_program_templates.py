@@ -166,6 +166,24 @@ def turkman():
     )
 
 
+def test_applying_template_returns_true(tmpdir, one_template, templates):
+    templates.searchPaths = [str(one_template)]
+    templates.update()
+    target_path = os.path.join(str(tmpdir.mkdir('pWq')), 'new.py')
+
+    assert templates.templates[0].apply(target_path) is True
+
+
+def test_applying_template_to_missing_folder_returns_false(
+    tmpdir, one_template, templates
+):
+    templates.searchPaths = [str(one_template)]
+    templates.update()
+    target_path = os.path.join(str(tmpdir), 'missing', 'new.py')
+
+    assert templates.templates[0].apply(target_path) is False
+
+
 def test_disabled_template_is_not_added(disabled_template, templates):
     templates.searchPaths = [str(disabled_template)]
 
