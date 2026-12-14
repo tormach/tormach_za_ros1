@@ -130,6 +130,31 @@ class FrameClient:
         if self._active_frame == name:
             self._change_frame_srv(UpdateFrameRequest(name='', temporary=False))
 
+    def rename_frame(self, old_name, new_name):
+        """Rename a stored frame, keeping its pose and data. If it is the active frame it
+        stays active under its new name."""
+        if new_name == old_name:
+            return
+        frames = self.frames
+        if old_name not in frames:
+            raise KeyError(f'Frame with name {old_name} does not exist.')
+        if new_name in frames:
+            raise ValueError(f'Frame with name {new_name} already exists.')
+        item = frames[old_name]
+        was_active = self._current_active_frame() == old_name
+        self.set_frame(new_name, item['pose'], dict(item.get('data', {})))
+        if was_active:
+            if self._subscribed:
+                # listeners must know the new name before it becomes active, or a frame
+                # selector that cannot find it falls back to no frame
+                self._update_frames()
+                for f in self.frames_changed:
+                    f()
+            self.change_frame(new_name)
+        # not delete_frame(): that would deactivate the frame
+        self._config.delete_param(f'{self._namespace}/{old_name}')
+        self._refresh_after_write()
+
     def update_frame(self, name, temporary=False):
         self._update_frame_srv(
             UpdateFrameRequest(name=name, temporary=temporary)
@@ -148,6 +173,16 @@ class FrameClient:
         must not find it missing."""
         if self._subscribed:
             self._update_frames()
+
+    def _current_active_frame(self):
+        if self._subscribed:
+            return self._active_frame
+        message = rospy.wait_for_message(
+            f'{self._namespace}/active',
+            String,
+            timeout=self.DEFAULT_SERVICE_TIMEOUT_S,
+        )
+        return message.data
 
     def _update_frames(self):
         data = self._config.get_param(self._namespace)
