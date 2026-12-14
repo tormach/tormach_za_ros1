@@ -113,6 +113,46 @@ ConversationalItem {
       d.waypointManipulator.updateWaypoint(waypointData.uuid, prepareWaypointData());
     }
 
+    // A value was typed into the waypoint table. Pose waypoints are checked for reach
+    // first, so that an unreachable point shows up now instead of when the program runs.
+    function editWaypointTarget(uuid, name, target, poseMode, frame, armConfig, revCount) {
+      var apply = function () {
+        d.waypointManipulator.updateWaypoint(uuid, {
+            "target": target
+          });
+      };
+      var problem = poseMode ? d.checkReach(name, target, frame, armConfig, revCount) : "";
+      if (problem === "") {
+        apply();
+        return;
+      }
+      unreachablePopup.apply = apply;
+      unreachablePopup.message = problem;
+      unreachablePopup.open();
+    }
+
+    // Returns "" when the pose is reachable, else a message for the user.
+    function checkReach(name, target, frame, armConfig, revCount) {
+      var userFrames = Handlers.state.userFrames;
+      var frameName = frame !== "" ? frame : userFrames.activeFrame;
+      if (frameName !== "" && userFrames.frameNames.indexOf(frameName) < 0) {
+        return ""; // unknown frame, reported by the program warnings
+      }
+      var framePose = frameName !== "" ? userFrames.getFramePose(frameName) : [0, 0, 0, 0, 0, 0];
+      var rosTarget = d.globalWaypointMode ? target : convertToRos(target, true);
+      var toolPose = Handlers.state.toolFrames.activeFramePose;
+      var reason = Handlers.conversational.waypointValidator.checkPoseReachable(rosTarget, framePose, toolPose, armConfig === undefined ? null : armConfig, revCount === undefined ? null : revCount);
+      if (reason === "") {
+        return "";
+      }
+      var where = frameName !== "" ? qsTr("in user frame '%1'").arg(frameName) : qsTr("without a user frame");
+      var toolName = Handlers.state.toolFrames.activeFrame;
+      if (toolName !== "") {
+        where += " " + qsTr("with tool frame '%1'").arg(toolName);
+      }
+      return qsTr("The robot cannot reach waypoint '%1' %2: %3.\n\nApply the change anyway?").arg(name).arg(where).arg(reason);
+    }
+
     function removeWaypoints() {
       var uuids = [];
       for (var i = 0; i < waypointView.selectedRows.length; ++i) {
@@ -340,6 +380,11 @@ ConversationalItem {
         id: removeWaypointPopup
         onAccepted: d.removeWaypoints()
       }
+      UnreachableWaypointPopup {
+        id: unreachablePopup
+        property var apply: null
+        onAccepted: apply()
+      }
       PathPilotButton {
         Layout.fillWidth: true
         text: qsTr("Remove Waypoint")
@@ -424,6 +469,16 @@ ConversationalItem {
         waypointsModel: d.waypointListModel
         linearUnit: d.globalWaypointMode ? Units.rosLinearUnit : Config.user.linearUnit
         angularUnit: d.globalWaypointMode ? Units.rosAngularUnit : Config.user.angularUnit
+        // global waypoints are written to the store at once and have no undo
+        editable: !d.globalWaypointMode
+        jointLimits: Handlers.state.jointState.joints.map(function (joint) {
+            return [joint.minimum, joint.maximum];
+          })
+
+        onTargetEdited: function (uuid, name, target, pose, frame, armConfig, revCount) {
+          d.editWaypointTarget(uuid, name, target, pose, frame, armConfig, revCount);
+        }
+        onUndoRequested: Handlers.conversational.undo()
 
         onRowCountChanged: waypointView.selectLastRow()
 
