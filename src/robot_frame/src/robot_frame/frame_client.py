@@ -207,6 +207,35 @@ class FrameClient:
         except Exception as e:
             rospy.logerr(f'Could not undo the rename of {old_name}: {e}')
 
+    def restore_frames(self, items, active_frame=None):
+        """Put stored frames back to an earlier state, e.g. to undo an edit.
+
+        items maps frame names to their earlier {'pose': ..., 'data': ...} entry, or to None
+        for a frame that did not exist; pose and data are written exactly as given. Frames
+        not named in items are left alone. When active_frame is not None it is made the
+        active frame ('' for none)."""
+        frames = self.frames
+        for name, item in items.items():
+            if item is None or item == frames.get(name):
+                continue
+            self._config.set_param(
+                f'{self._namespace}/{name}',
+                {
+                    'pose': list(item['pose']),
+                    'data': dict(item.get('data', {})),
+                },
+            )
+        if (
+            active_frame is not None
+            and active_frame != self._current_active_frame()
+        ):
+            self._activate_written_frame(active_frame)
+        for name, item in items.items():
+            if item is None and name in frames:
+                self._config.delete_param(f'{self._namespace}/{name}')
+                if name == self._current_active_frame():
+                    self.change_frame('')
+
     def update_frame(self, name, temporary=False):
         self._update_frame_srv(
             UpdateFrameRequest(name=name, temporary=temporary)

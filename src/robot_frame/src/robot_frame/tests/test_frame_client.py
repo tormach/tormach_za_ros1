@@ -461,3 +461,83 @@ def test_change_frame_waits_for_the_requested_name(client, monkeypatch):
     client._change_frame_srv.side_effect = other_update
 
     assert client.change_frame('fixtureA') is False
+
+
+def test_restore_frames_writes_pose_and_data_exactly(renaming_client):
+    client = renaming_client
+    stored(client)['fixture1']['data']['model_type'] = "probe"
+    client._update_frames()
+
+    client.restore_frames(
+        {
+            'fixture1': {
+                'pose': [9.0, 2.0, 3.0, 0.1, 0.2, 0.3],
+                'data': {'description': "vise"},
+            }
+        }
+    )
+
+    assert stored(client)['fixture1'] == {
+        'pose': [9.0, 2.0, 3.0, 0.1, 0.2, 0.3],
+        'data': {'description': "vise"},
+    }
+    client._config.delete_param.assert_not_called()
+    client._change_frame_srv.assert_not_called()
+
+
+def test_restore_frames_skips_unchanged_frames(renaming_client):
+    client = renaming_client
+
+    client.restore_frames({'other': {'pose': [0.0] * 6, 'data': {}}})
+
+    client._config.set_param.assert_not_called()
+
+
+def test_restore_frames_removes_frames_that_did_not_exist(renaming_client):
+    client = renaming_client
+
+    client.restore_frames({'other': None, 'never_stored': None})
+
+    client._config.delete_param.assert_called_once_with('test_frames/other')
+    client._change_frame_srv.assert_not_called()
+
+
+def test_restore_frames_deactivates_a_removed_active_frame(renaming_client):
+    client = renaming_client
+    client._active_frame = 'other'
+
+    client.restore_frames({'other': None})
+
+    names = [c.args[0].name for c in client._change_frame_srv.call_args_list]
+    assert names == ['']
+
+
+def test_restore_frames_undoes_a_rename_of_the_active_frame(renaming_client):
+    client = renaming_client
+    stored(client)['fixtureA'] = stored(client).pop('fixture1')
+    client._update_frames()
+    client._active_frame = 'fixtureA'
+    events = []
+    client.frames_changed.append(
+        lambda: events.append(('frames', sorted(client.frames)))
+    )
+    change = client._change_frame_srv.side_effect
+
+    def record_and_change(req):
+        events.append(('active', req.name))
+        change(req)
+
+    client._change_frame_srv.side_effect = record_and_change
+
+    client.restore_frames(
+        {'fixture1': copy.deepcopy(FIXTURE1), 'fixtureA': None},
+        active_frame='fixture1',
+    )
+
+    assert events == [
+        ('frames', ['fixture1', 'fixtureA', 'other']),
+        ('active', 'fixture1'),
+    ]
+    client._config.delete_param.assert_called_once_with('test_frames/fixtureA')
+    assert client.active_frame == 'fixture1'
+    assert sorted(stored(client)) == ['fixture1', 'other']
