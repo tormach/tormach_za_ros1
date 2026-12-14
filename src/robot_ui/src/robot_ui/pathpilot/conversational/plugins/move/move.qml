@@ -501,7 +501,10 @@ ConversationalItem {
             Binding {
               target: d
               property: "velocity"
-              value: velocityTextField.acceptableInput ? velocityTextField.text : 0.0
+              value: velocityTextField.text
+              // keep the last valid velocity while the field is invalid, writing 0 back would overwrite the input
+              when: velocityTextField.acceptableInput
+              restoreMode: Binding.RestoreNone
             }
           }
 
