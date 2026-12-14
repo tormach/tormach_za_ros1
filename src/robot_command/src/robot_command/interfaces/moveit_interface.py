@@ -456,6 +456,10 @@ class MoveItInterface:
     # calibration's zero offsets and tilts add up to a few hundredths of a radian)
     MOVEJ_REFINE_MAX_STEP = 0.2
 
+    # |J5| below this (rad, the IK server's threshold): the target is at the wrist singularity,
+    # J4 and J6 (nearly) coaxial
+    MOVEJ_WRIST_SINGULAR_RAD = 0.0873
+
     def movej_pose_to_joints(self, target: Pose) -> List[float]:
         """Joint target of movej() to a p[] target: the IK solution in the requested (or an allowed)
         arm configuration, as chosen by the movej IK server, solved on the robot description
@@ -468,14 +472,10 @@ class MoveItInterface:
             or joints is None
             or len(joints) != len(self.joint_names)
         ):
-            raise ValueError(
-                "Failed to find IK solution for movej() with p[] target"
-            )
+            raise ValueError(self._movej_ik_error(target))
         joints = self._movej_refined(target, joints)
         if not self._movej_ik_fits(joints, target):
-            raise ValueError(
-                "Failed to find IK solution for movej() with p[] target"
-            )
+            raise ValueError(self._movej_ik_error(target))
         return list(joints)
 
     def _movej_ik_fits(self, joints, target: Pose) -> bool:
@@ -484,9 +484,9 @@ class MoveItInterface:
         """
         if joints is None or len(joints) != len(self.joint_names):
             return False
-        if getattr(self, '_joints_to_pose', None) is None:
-            self._joints_to_pose = JointsToPoseInterfaceSingleton()
-        got = self._joints_to_pose.get_pose_from_joint_values(list(joints))
+        got = self._joints_to_pose_interface().get_pose_from_joint_values(
+            list(joints)
+        )
         want = target.to_ros_pose()
         dist = math.dist(
             (got.position.x, got.position.y, got.position.z),
@@ -499,17 +499,34 @@ class MoveItInterface:
             and 2 * math.acos(dot) <= self.MOVEJ_IK_ROT_TOL_RAD
         )
 
+    def _joints_to_pose_interface(self):
+        if getattr(self, '_joints_to_pose', None) is None:
+            self._joints_to_pose = JointsToPoseInterfaceSingleton()
+        return self._joints_to_pose
+
+    def _movej_current_joints(self):
+        from ..tormach_planner import ros_glue
+
+        return ros_glue.current_q(
+            self._joints_to_pose_interface(), self.joint_names
+        )
+
     def _movej_refined(self, target: Pose, joints) -> List[float]:
         """joints (the movej IK server's solution, on its analytic model of the robot) solved on the
         robot description's chain: the solution nearest joints, in its arm configuration, at which
         the robot reaches target (a tool0 pose in the world, as the IK server solves for). The
-        analytic model leaves out the arm's millimetre offsets and a calibration. joints as they
-        are if the chain has no solution near them (the FK check then rejects them).
+        analytic model leaves out the arm's millimetre offsets and a calibration. A target at the
+        wrist singularity: _movej_at_wrist_singularity. joints as they are if the chain has no
+        solution near them (the FK check then rejects them).
         """
         from ..tormach_planner import ros_glue
 
         chain = ros_glue.chain()
         frame = ros_glue.to_frame(target)
+        if abs(joints[4]) < self.MOVEJ_WRIST_SINGULAR_RAD:
+            q = self._movej_at_wrist_singularity(chain, frame, joints)
+            if q is not None:
+                return q
         try:
             q = chain.ik(frame, joints, max_step=self.MOVEJ_REFINE_MAX_STEP)
         except RuntimeError as e:
@@ -518,6 +535,59 @@ class MoveItInterface:
             )
             return joints
         return [float(x) for x in q]
+
+    def _movej_at_wrist_singularity(self, chain, frame, joints):
+        """The solution at a target at the wrist singularity (J5 ~ 0) in the arm configuration of
+        joints (the IK server's), its wrist nearest the current one; None if there is none.
+
+        The server's analytic model has a spherical wrist: there J4 and J6 are coaxial and their
+        split is left free (the server returns any). On the robot J4 and J6 are 1 mm apart, so
+        the pose sets J4 too: the exact solution is solved from the current J4, J6 turned by
+        the difference (J4 + J6 is what the coaxial joints set), J6 the 2*pi equivalent nearest
+        that (its revolution as close to the server's as the pose allows)."""
+        current = self._movej_current_joints()
+        seed = [float(x) for x in joints]
+        seed[3] = float(current[3])
+        seed[5] = joints[5] + joints[3] - seed[3]
+        q, _, err = chain.ik_raw(frame, seed)
+        q = [float(x) for x in q]
+        arm_kept = all(
+            abs(q[j] - joints[j]) <= self.MOVEJ_REFINE_MAX_STEP
+            for j in range(3)
+        )
+        inside = all(
+            lo - 1e-9 <= v <= hi + 1e-9
+            for v, lo, hi in zip(q, chain.lower, chain.upper)
+        )
+        if not (chain._accurate(err) and arm_kept and inside):
+            rospy.logdebug(
+                f'movej: no solution at the wrist singularity in the arm configuration of {joints}'
+            )
+            return None
+        return q
+
+    def _movej_ik_error(self, target: Pose) -> str:
+        """The error of a movej() to a p[] target without a solution, with what the robot
+        description's IK says about the target: out of reach, or at the wrist singularity.
+        """
+        why = ''
+        try:
+            from ..tormach_planner import ros_glue
+
+            chain = ros_glue.chain()
+            q, _, err = chain.ik_raw(
+                ros_glue.to_frame(target), self._movej_current_joints()
+            )
+            if not chain._accurate(err):
+                why = ': the pose is out of reach (with the active tool and user frame)'
+            elif abs(q[4]) < self.MOVEJ_WRIST_SINGULAR_RAD:
+                why = ': the pose is at a wrist singularity (J5 near 0)'
+        except Exception as e:  # the explanation is best effort
+            rospy.logdebug(f'movej: IK target not diagnosed ({e})')
+        return (
+            f'Failed to find IK solution for movej() with p[] target{why}. '
+            'Move the pose, or teach it as a joint target j[]'
+        )
 
     def create_sequence_item(
         self,

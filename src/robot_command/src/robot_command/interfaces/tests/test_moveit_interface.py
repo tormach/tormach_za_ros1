@@ -322,3 +322,74 @@ def test_generic_planning_failure_codes_have_operator_text(code):
         context_error_code=code,
     )
     assert details.error_message == 'Planning failed'
+
+
+# ------------------------------------------------- movej to a p[] target at the wrist singularity
+Q_SINGULAR = [0.3, 0.2, 0.4, 0.0, 0.0, 0.5]  # J5 = 0
+
+
+def _near(q, ref, tol):
+    return np.max(np.abs(np.array(q) - np.array(ref))) < tol
+
+
+def _exact(chain, q, target):
+    err = pose_error(chain.fk(np.array(q)), target.to_kdl_frame())
+    return err[0] < 1e-6 and err[1] < 1e-5
+
+
+@pytest.mark.parametrize('chain', [False, True], indirect=True)
+def test_movej_to_the_wrist_singularity_solves_the_wrist_exactly(chain):
+    """The server's analytic model has a spherical wrist: at J5 = 0 it splits J4 and J6
+    arbitrarily (and is ~1 mm off). On the robot J4 and J6 are 1 mm apart and the pose sets J4:
+    movej goes to the exact solution, in the server's arm configuration."""
+    target = _pose(chain, Q_SINGULAR)
+    server = list(np.array(Q_SINGULAR) + np.radians([0.1, 0, 0, 30, 0, -30]))
+    current = [1.0, 0.5, 0.2, 0.7, 0.6, -1.0]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target)
+    assert _near(got[:3], Q_SINGULAR[:3], 0.01)
+    if not chain.approx:
+        # nominal: the pose sets J4 to within the IK tolerance (a few hundredths of a radian)
+        assert _near(got, Q_SINGULAR, 0.05)
+
+
+def test_movej_to_the_home_pose_from_elsewhere(chain):
+    """All joints 0 (the pose after RESET) is at the wrist singularity."""
+    target = _pose(chain, [0.0] * 6)
+    current = [math.radians(v) for v in (30, 20, 30, 40, 30, 50)]
+    server = [0, 0, 0, math.radians(40), 0, -math.radians(40)]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target) and _near(got, [0.0] * 6, 0.05)
+    # already there: no motion
+    got = _moveit(([0.0] * 6, True), chain, [0.0] * 6).movej_pose_to_joints(
+        target
+    )
+    assert _near(got, [0.0] * 6, 1e-6)
+
+
+def test_movej_at_the_wrist_singularity_keeps_the_j6_revolution(chain):
+    target = _pose(chain, Q_SINGULAR)
+    server = list(Q_SINGULAR[:5]) + [Q_SINGULAR[5] - 2 * math.pi]
+    current = [0.3, 0.2, 0.4, 0.2, 0.3, -5.0]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target)
+    assert _near(got, Q_SINGULAR[:5] + [Q_SINGULAR[5] - 2 * math.pi], 0.05)
+
+
+def test_movej_near_the_wrist_singularity(chain):
+    q = [0.3, 0.2, 0.4, 0.1, 0.05, 0.5]
+    target = _pose(chain, q)
+    current = [0.3, 0.2, 0.4, 0.9, 0.3, 0.0]
+    got = _moveit((q, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target) and _near(got, q, 1e-6)
+
+
+def test_movej_error_says_why_there_is_no_solution(chain):
+    m = _moveit(([], False), chain)
+    with pytest.raises(ValueError, match=r'wrist singularity.*j\[\]'):
+        m.movej_pose_to_joints(_pose(chain, Q_SINGULAR))
+    far = RplPose.from_kdl_frame(kdl.Frame(kdl.Vector(3.0, 0, 0.5)))
+    with pytest.raises(ValueError, match=r'out of reach.*j\[\]'):
+        m.movej_pose_to_joints(far)
+    with pytest.raises(ValueError, match=r'target\. Move the pose'):
+        m.movej_pose_to_joints(_pose(chain, Q_TARGET))
