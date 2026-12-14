@@ -9,6 +9,7 @@ from PySide6.QtQml import QmlElement
 
 from ...core import GlobalShortcuts
 from ...qt_helpers import ensure_cleanup
+from .keyboard_jog_focus import key_belongs_to_focus, focus_uses_navigation_key
 
 QML_IMPORT_NAME = 'pathpilot.robot.jog'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -33,6 +34,20 @@ class CartesianJogKeyboardInput(QObject):
     TOGGLE_CONTINUOUS_KEY = Qt.Key_C
     TOGGLE_FRAME_KEY = Qt.Key_F
     TOGGLE_STEP_SIZE_KEY = Qt.Key_S
+    JOG_KEYS = (
+        X_MINUS_KEY,
+        X_PLUS_KEY,
+        Y_MINUS_KEY,
+        Y_PLUS_KEY,
+        Z_MINUS_KEY,
+        Z_PLUS_KEY,
+        A_MINUS_KEY,
+        A_PLUS_KEY,
+        B_MINUS_KEY,
+        B_PLUS_KEY,
+        C_MINUS_KEY,
+        C_PLUS_KEY,
+    )
 
     globalShortcutsChanged = Signal(GlobalShortcuts)
     enabledChanged = Signal(bool)
@@ -52,6 +67,8 @@ class CartesianJogKeyboardInput(QObject):
     toggleContinuousTriggered = Signal()
     toggleFrameTriggered = Signal()
     toggleStepSizeTriggered = Signal()
+    # a jog key was pressed while keyboard jog is off
+    jogKeyRefused = Signal()
 
     def __init__(self, parent=None):
         QObject.__init__(self, parent)
@@ -158,7 +175,16 @@ class CartesianJogKeyboardInput(QObject):
         return self._rapid_active
 
     def handle_key_press_event(self, _obj, event):
+        if key_belongs_to_focus(event):
+            return False
+
         if not self._enabled:
+            if (
+                event.key() in self.JOG_KEYS
+                and not event.isAutoRepeat()
+                and not focus_uses_navigation_key(event)
+            ):
+                self.jogKeyRefused.emit()
             return False
 
         if event.isAutoRepeat():

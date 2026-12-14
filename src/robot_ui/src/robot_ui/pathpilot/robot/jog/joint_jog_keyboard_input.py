@@ -9,6 +9,7 @@ from PySide6.QtQml import QmlElement
 
 from ...core import GlobalShortcuts
 from ...qt_helpers import ensure_cleanup
+from .keyboard_jog_focus import key_belongs_to_focus
 
 QML_IMPORT_NAME = 'pathpilot.robot.jog'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -26,6 +27,16 @@ class JointJogKeyboardInput(QObject):
     INCREMENT_KEY = Qt.Key_0
     DECREMENT_KEY = Qt.Key_9
     RAPID_MODIFIER = Qt.ShiftModifier
+    JOG_KEYS = (
+        SELECT_JOINT1_KEY,
+        SELECT_JOINT2_KEY,
+        SELECT_JOINT3_KEY,
+        SELECT_JOINT4_KEY,
+        SELECT_JOINT5_KEY,
+        SELECT_JOINT6_KEY,
+        INCREMENT_KEY,
+        DECREMENT_KEY,
+    )
 
     globalShortcutsChanged = Signal(GlobalShortcuts)
     enabledChanged = Signal(bool)
@@ -33,6 +44,8 @@ class JointJogKeyboardInput(QObject):
     decrementPressedChanged = Signal(bool)
     rapidActiveChanged = Signal(bool)
     jointSelected = Signal(int, arguments=['index'])
+    # a jog key was pressed while keyboard jog is off
+    jogKeyRefused = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -89,7 +102,12 @@ class JointJogKeyboardInput(QObject):
         return self._rapid_active
 
     def handle_key_press_event(self, _obj, event):
+        if key_belongs_to_focus(event):
+            return False
+
         if not self._enabled:
+            if event.key() in self.JOG_KEYS and not event.isAutoRepeat():
+                self.jogKeyRefused.emit()
             return False
 
         if event.isAutoRepeat():

@@ -1,0 +1,161 @@
+import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QGuiApplication, QKeyEvent
+
+from robot_ui.pathpilot.robot.jog import (
+    CartesianJogKeyboardInput,
+    JointJogKeyboardInput,
+)
+from robot_ui.pathpilot.robot.jog import keyboard_jog_focus
+
+
+@pytest.fixture(scope="session")
+def qapp_cls():
+    return QGuiApplication
+
+
+class FakeFocusItem:
+    def __init__(self, class_name, read_only=False):
+        self._class_name = class_name
+        self._read_only = read_only
+
+    def inherits(self, class_name):
+        return class_name == self._class_name
+
+    def property(self, name):
+        return self._read_only if name == 'readOnly' else None
+
+
+@pytest.fixture
+def focus(mocker):
+    state = {'item': None}
+    mocker.patch.object(
+        keyboard_jog_focus, '_focus_object', lambda: state['item']
+    )
+    return state
+
+
+def press(key, modifiers=Qt.NoModifier, auto_repeat=False):
+    return QKeyEvent(QEvent.KeyPress, key, modifiers, '', auto_repeat)
+
+
+def release(key, modifiers=Qt.NoModifier):
+    return QKeyEvent(QEvent.KeyRelease, key, modifiers)
+
+
+@pytest.fixture
+def joint_input(qapp, focus):
+    return JointJogKeyboardInput()
+
+
+@pytest.fixture
+def cartesian_input(qapp, focus):
+    return CartesianJogKeyboardInput()
+
+
+def test_joint_jog_key_jogs_when_enabled(joint_input):
+    joint_input.enabled = True
+
+    assert joint_input.handle_key_press_event(None, press(Qt.Key_0))
+    assert joint_input.incrementPressed
+    assert joint_input.handle_key_release_event(None, release(Qt.Key_0))
+    assert not joint_input.incrementPressed
+
+
+def test_joint_jog_key_is_refused_when_disabled(joint_input, qtbot):
+    with qtbot.waitSignal(joint_input.jogKeyRefused, timeout=100):
+        assert not joint_input.handle_key_press_event(None, press(Qt.Key_9))
+    assert not joint_input.decrementPressed
+
+
+def test_other_keys_are_not_refused_when_disabled(joint_input, qtbot):
+    with qtbot.assertNotEmitted(joint_input.jogKeyRefused):
+        assert not joint_input.handle_key_press_event(None, press(Qt.Key_A))
+        assert not joint_input.handle_key_press_event(None, press(Qt.Key_7))
+
+
+def test_auto_repeat_is_not_refused_again(joint_input, qtbot):
+    with qtbot.assertNotEmitted(joint_input.jogKeyRefused):
+        joint_input.handle_key_press_event(
+            None, press(Qt.Key_0, auto_repeat=True)
+        )
+
+
+@pytest.mark.parametrize('class_name', ['QQuickTextInput', 'QQuickTextEdit'])
+def test_keys_typed_into_a_text_field_never_jog(
+    joint_input, focus, qtbot, class_name
+):
+    focus['item'] = FakeFocusItem(class_name)
+
+    joint_input.enabled = True
+    assert not joint_input.handle_key_press_event(None, press(Qt.Key_0))
+    assert not joint_input.incrementPressed
+
+    joint_input.enabled = False
+    with qtbot.assertNotEmitted(joint_input.jogKeyRefused):
+        assert not joint_input.handle_key_press_event(None, press(Qt.Key_0))
+
+
+def test_read_only_text_field_does_not_block_jog(joint_input, focus):
+    focus['item'] = FakeFocusItem('QQuickTextInput', read_only=True)
+    joint_input.enabled = True
+
+    assert joint_input.handle_key_press_event(None, press(Qt.Key_0))
+
+
+def test_command_modifiers_never_jog(joint_input, qtbot):
+    joint_input.enabled = True
+    assert not joint_input.handle_key_press_event(
+        None, press(Qt.Key_1, Qt.ControlModifier)
+    )
+
+    joint_input.enabled = False
+    with qtbot.assertNotEmitted(joint_input.jogKeyRefused):
+        joint_input.handle_key_press_event(
+            None, press(Qt.Key_1, Qt.AltModifier)
+        )
+
+
+def test_disabling_stops_a_held_jog_key(joint_input):
+    joint_input.enabled = True
+    joint_input.handle_key_press_event(None, press(Qt.Key_0))
+
+    joint_input.enabled = False
+
+    assert not joint_input.incrementPressed
+
+
+def test_cartesian_jog_key_jogs_when_enabled(cartesian_input):
+    cartesian_input.enabled = True
+
+    assert cartesian_input.handle_key_press_event(None, press(Qt.Key_Right))
+    assert cartesian_input.xPlusPressed
+
+
+def test_cartesian_jog_key_is_refused_when_disabled(cartesian_input, qtbot):
+    with qtbot.waitSignal(cartesian_input.jogKeyRefused, timeout=100):
+        assert not cartesian_input.handle_key_press_event(
+            None, press(Qt.Key_BracketLeft)
+        )
+
+
+def test_cartesian_settings_keys_are_not_refused(cartesian_input, qtbot):
+    with qtbot.assertNotEmitted(cartesian_input.jogKeyRefused):
+        cartesian_input.handle_key_press_event(None, press(Qt.Key_C))
+
+
+def test_cartesian_text_field_gets_the_key(cartesian_input, focus):
+    focus['item'] = FakeFocusItem('QQuickTextInput')
+    cartesian_input.enabled = True
+
+    assert not cartesian_input.handle_key_press_event(None, press(Qt.Key_Left))
+    assert not cartesian_input.xMinusPressed
+
+
+def test_arrow_key_in_a_table_is_not_refused(cartesian_input, focus, qtbot):
+    focus['item'] = FakeFocusItem('QQuickFlickable')
+
+    with qtbot.assertNotEmitted(cartesian_input.jogKeyRefused):
+        cartesian_input.handle_key_press_event(None, press(Qt.Key_Down))
+    with qtbot.waitSignal(cartesian_input.jogKeyRefused, timeout=100):
+        cartesian_input.handle_key_press_event(None, press(Qt.Key_Period))
