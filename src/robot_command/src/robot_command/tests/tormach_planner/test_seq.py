@@ -1058,7 +1058,8 @@ def test_ros_glue_single_movej_outside_the_joint_limits_is_rejected(
     q1[2] = chain.upper[2] + np.radians(5)
     with pytest.raises(
         MovePlanningError,
-        match=r'movej cannot be planned: the J3 target is outside the joint limits',
+        match=r'movej cannot be planned: the J3 target [-\d.]+ deg is outside '
+        r'the joint limits \([-\d.]+ to [-\d.]+ deg\)',
     ):
         ros_glue.plan('joint', None, None, NAMES, 0.5, 1.0, target_q=list(q1))
     q1[2] = chain.upper[2] - np.radians(1)
@@ -1906,9 +1907,13 @@ def test_ros_glue_blend_stop_reason_goes_to_the_log(chain, glue, monkeypatch):
     )
 
 
-def _diag_error(diag_kind, message='', joint=None):
+def _diag_error(diag_kind, message='', joint=None, detail=None):
     return PlanError(
-        'ik', message, diag=dict(kind=diag_kind, message=message, joint=joint)
+        'ik',
+        message,
+        diag=dict(
+            kind=diag_kind, message=message, joint=joint, detail=detail or {}
+        ),
     )
 
 
@@ -1935,6 +1940,15 @@ def _diag_error(diag_kind, message='', joint=None):
             'the path would take J3 past its joint limit',
         ),
         (
+            _diag_error(
+                'joint_limit',
+                joint='joint_1',
+                detail=dict(value_deg=171.23, limit_deg=169.6),
+            ),
+            'the path would take J1 past its joint limit '
+            '(it would need 171.2 deg, limit 169.6 deg)',
+        ),
+        (
             _diag_error('singularity'),
             'the path passes through or too close to a singularity',
         ),
@@ -1956,6 +1970,18 @@ def _diag_error(diag_kind, message='', joint=None):
         ),
         (
             PlanError(
+                'limits',
+                'joint_5 target 170.0 deg outside the joint limits',
+                joint='joint_5',
+                value_deg=170.0,
+                lower_deg=-142.7,
+                upper_deg=142.7,
+            ),
+            'the J5 target 170.0 deg is outside the joint limits '
+            '(-142.7 to 142.7 deg)',
+        ),
+        (
+            PlanError(
                 'limits', 'cannot follow the path within the joint limits'
             ),
             'the robot cannot follow the path within its joint speed and acceleration '
@@ -1970,6 +1996,16 @@ def _diag_error(diag_kind, message='', joint=None):
                 'limits', 'joint_6 would pass its limit', joint='joint_6'
             ),
             'J6 would pass its limit',
+        ),
+        (
+            PlanError(
+                'limits',
+                'joint_6 would pass its limit',
+                joint='joint_6',
+                lower_deg=-360.0,
+                upper_deg=360.0,
+            ),
+            'J6 would pass its limit (-360.0 to 360.0 deg)',
         ),
         (
             PlanError(
