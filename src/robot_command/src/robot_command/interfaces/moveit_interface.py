@@ -444,22 +444,24 @@ class MoveItInterface:
             pass  # wait to prevent race condition in actionlib
         return self._planning_result
 
-    # the movej IK solution's FK must be this close to the target. The check catches a missing or
-    # unrelated solution; the IK server's analytic model can differ from the URDF by about 1 mm
-    MOVEJ_IK_POS_TOL_M = 5e-3
-    MOVEJ_IK_ROT_TOL_RAD = 0.01
+    # the movej IK solution's FK must be this close to the target. The solution is solved on the
+    # robot description (_movej_refined, accurate to 1e-6 m / 1e-5 rad): the margin covers FK
+    # rounding only and stays well below the ~1 mm by which the IK server's analytic model misses,
+    # so an unrefined solution is caught. 1e-3 rad is 0.1 mm at a 100 mm tool.
+    MOVEJ_IK_POS_TOL_M = 1e-4
+    MOVEJ_IK_ROT_TOL_RAD = 1e-3
 
-    # a calibrated robot: the movej IK solution may move this far (rad) when refined on the
-    # calibrated kinematics (the IK's own default: the solution on the seed's arm branch; a
+    # the movej IK solution may move this far (rad) when refined on the robot description (the
+    # IK's own default: the solution on the seed's arm branch; the analytic model's offsets and a
     # calibration's zero offsets and tilts add up to a few hundredths of a radian)
     MOVEJ_REFINE_MAX_STEP = 0.2
 
     def movej_pose_to_joints(self, target: Pose) -> List[float]:
         """Joint target of movej() to a p[] target: the IK solution in the requested (or an allowed)
-        arm configuration, as chosen by the movej IK server; on a calibrated robot refined to
-        reach the target on the calibrated kinematics (_movej_refined). The server reports success
-        also where it only logged an error and returned no joints, or the current ones: a solution
-        counts when it has a value per joint and its FK is the target pose."""
+        arm configuration, as chosen by the movej IK server, solved on the robot description
+        (_movej_refined). The server reports success also where it only logged an error and
+        returned no joints, or the current ones: a solution counts when it has a value per joint
+        and its FK is the target pose."""
         joints, success = self._movej_handler.call_movej_ik_server(target)
         if (
             not success
@@ -469,7 +471,6 @@ class MoveItInterface:
             raise ValueError(
                 "Failed to find IK solution for movej() with p[] target"
             )
-        # refine first: on a calibrated robot the nominal solution is off by up to a few cm
         joints = self._movej_refined(target, joints)
         if not self._movej_ik_fits(joints, target):
             raise ValueError(
@@ -499,32 +500,21 @@ class MoveItInterface:
         )
 
     def _movej_refined(self, target: Pose, joints) -> List[float]:
-        """joints (the movej IK server's solution, on the robot's nominal kinematics) refined on the
-        robot description's chain when that is calibrated: the solution nearest joints, in its arm
-        configuration, at which the calibrated robot reaches target (a tool0 pose in the world,
-        as the IK server solves for). On a nominal robot description joints is returned as is.
+        """joints (the movej IK server's solution, on its analytic model of the robot) solved on the
+        robot description's chain: the solution nearest joints, in its arm configuration, at which
+        the robot reaches target (a tool0 pose in the world, as the IK server solves for). The
+        analytic model leaves out the arm's millimetre offsets and a calibration. joints as they
+        are if the chain has no solution near them (the FK check then rejects them).
         """
         from ..tormach_planner import ros_glue
 
-        chain = getattr(self, '_calibrated_chain', None)
-        if chain is None:
-            chain = ros_glue.chain()
-            # FastChain.approx: the closed form is solved on the nearest nominal geometry and
-            # refined on the chain (a calibrated URDF); None or absent: nominal, nothing to do
-            chain = chain if getattr(chain, 'approx', None) else False
-            self._calibrated_chain = chain
-        if not chain:
-            return joints
+        chain = ros_glue.chain()
+        frame = ros_glue.to_frame(target)
         try:
-            q = chain.ik(
-                ros_glue.to_frame(target),
-                joints,
-                max_step=self.MOVEJ_REFINE_MAX_STEP,
-            )
+            q = chain.ik(frame, joints, max_step=self.MOVEJ_REFINE_MAX_STEP)
         except RuntimeError as e:
-            rospy.logwarn(
-                'movej: the IK solution could not be refined on the calibrated '
-                f'kinematics ({e}); using the nominal solution'
+            rospy.logdebug(
+                f'movej: the IK solution could not be refined on the robot description ({e})'
             )
             return joints
         return [float(x) for x in q]
