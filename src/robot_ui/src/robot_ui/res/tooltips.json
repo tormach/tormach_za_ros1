@@ -298,7 +298,7 @@
         },
         "msg_edit_program": {
             "shorttext_id": "msg_edit_program_text",
-            "longtext_id": "msg_conv_edit_tooltip",
+            "longtext_id": "msg_edit_program_tooltip",
             "long_width": 300
         },
         "msg_remove_frame": {
