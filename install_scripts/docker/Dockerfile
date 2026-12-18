@@ -287,8 +287,11 @@ RUN --mount=type=cache,target=/var/cache/apt,id=ros_d_common \
 COPY --from=ros_custom_build /root/ros_catkin_ws/ros-export/opt /opt
 
 # Install misc. resources
-# - Entrypoint script
-RUN ros_d_common/1-install-check-cleanup.sh
+# - IgH EtherCAT master kernel modules built from source
+COPY --from=src_build /opt/igh-ethercat/ /opt/igh-ethercat/
+# - Entrypoint script and EtherCAT master module sync
+RUN --mount=type=cache,target=/var/cache/apt,id=ros_d_common \
+    ros_d_common/1-install-check-cleanup.sh
 # - X server for Virtual PathPilot
 #     FIXME This should go earlier...
 RUN --mount=type=cache,target=/var/cache/apt,id=ros_d_common \
