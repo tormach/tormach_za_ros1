@@ -7,15 +7,75 @@ name: Build and Test
 # https://github.com/reproducible-containers/buildkit-cache-dance
 # https://github.com/actions/cache
 # https://docs.docker.com/reference/cli/docker/buildx/build/#cache-to
+#
+# GitHub-hosted runner limits:  ~14 GB free disk, 6 h per job, 10 GB
+# Actions cache per repo.  The devel image is ~7 GB plus build layers,
+# so the image job first deletes preinstalled SDKs it doesn't use.  A
+# build with empty caches (custom rviz/MoveIt from source) takes hours;
+# the caches keep later builds short.
 
-on:  [push, pull_request]
+on:
+  push:
+    branches: [develop, noetic]
+  pull_request:
+    branches: [develop, noetic]
 
 jobs:
 
-  build_and_test:
-
+  src_build:
+    # Machinekit-HAL, IgH EtherCAT master and linuxcnc-ethercat from the
+    # pinned commits in the Dockerfile, in their own cache scope
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up buildx
+      uses: docker/setup-buildx-action@v3
+      id: setup-buildx
+      with:
+        driver: docker-container
+
+    - name: Get docker build args
+      id: args
+      run: |
+        ./install_scripts/docker-dev.sh -b
+        ./install_scripts/docker-dev.sh -b >> "$GITHUB_OUTPUT"
+
+    - name: Build source packages and kernel modules
+      uses: docker/build-push-action@v6
+      with:
+        builder: ${{ steps.setup-buildx.outputs.name }}
+        cache-from: type=gha,scope=src_build
+        cache-to: type=gha,scope=src_build,mode=max
+        build-args: |
+          OS_VENDOR=${{ steps.args.outputs.OS_VENDOR }}
+          DEBIAN_SUITE=${{ steps.args.outputs.DEBIAN_SUITE }}
+          BASE_OS_DOCKER_IMAGE=${{ steps.args.outputs.BASE_OS_DOCKER_IMAGE }}
+        target: src_build
+        outputs: type=local,dest=src_build
+        file: install_scripts/docker/Dockerfile
+        context: .
+
+    - name: Upload source packages and kernel modules
+      uses: actions/upload-artifact@v4
+      with:
+        name: src_build
+        path: src_build/
+
+  build_and_test:
+    needs: src_build
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+    - name: Free disk space
+      run: |
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        sudo docker image prune --all --force
+        df -h /
+
     - uses: actions/checkout@v4
 
     - name: Set up buildx
@@ -90,9 +150,12 @@ jobs:
         builder: ${{ steps.setup-buildx.outputs.name }}
         # Load built image to be available for next steps
         load: true
-        # Save build cache to GH Actions cache
-        cache-from: type=gha
-        cache-to: type=gha
+        # Save build cache to GH Actions cache; the source build stages
+        # come from the src_build job's scope
+        cache-from: |
+          type=gha,scope=src_build
+          type=gha,scope=image
+        cache-to: type=gha,scope=image
         network: host
         # Don't push image to registry (maybe someday, for mainline branches)
         push: false
