@@ -188,6 +188,14 @@ ENV PACKAGE_UPDATE_SERIAL=1
 RUN --mount=type=cache,target=/var/cache/apt \
     ros_base/1-install-ros.sh
 
+# Machinekit-HAL, IgH EtherCAT master user space and linuxcnc-ethercat,
+# built from source; rosdep finds them installed
+COPY --from=src_build /debs/ src_build_debs/
+RUN --mount=type=cache,target=/var/cache/apt \
+    apt-get update \
+    && apt-get install -y ./src_build_debs/*.deb \
+    && rm -rf src_build_debs
+
 
 ###################################
 # ROS CUSTOM BUILD IMAGE
