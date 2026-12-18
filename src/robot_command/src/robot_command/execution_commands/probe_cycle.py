@@ -30,27 +30,52 @@ class ProbeCycle(Command):
         Simple probing cycle that returns to the initial pose (regardless of the
         probe result). The sequence is:
 
-        1) Linear move at specified vel / accel scale towards the target position
+        1) Linear move at specified vel / accel towards the target position
         2) Stop at probe contact, error condition, or motion end
         3) Retract to original position
         4) Raise any errors from the cycle, or return the probe result
 
         :param target: end point of probing motion (probe cycle uses movel internally)
-        :param v: move velocity scaling factor 0.0 - 1.0
-        :param a: move acceleration scaling factor 0.0 - 1.0
-        :param v_retract: velocity scaling factor to use during retract phase
+        :param velocity_probe: move velocity as absolute value, interpreted
+            in terms of currently set machine units if quantity without units is given.
+        :param velocity_retract: move velocity during retract phase as absolute value,
+            interpreted in terms of currently set machine units if quantity without units is given.
+        :param accel: move acceleration as absolute value, interpreted
+            in terms of currently set machine units if quantity without units is given.
         :param away: Probe towards work (default) if False, otherwise probe away from work
         :param check_retract_contact: Optionally check for contacts during
             retract move (to avoid retracting into an obstacle and breaking a probe tip)
+        :param strict_limits: Enforces strict limits. Moves violating
+            the velocity and acceleration limits will error.
 
         .. note:: assumes mode 2/4 for probing, meaning an error will be thrown if it reaches the end without contact.
             Caller can catch this exception if they want mode 3/5 functionality
+
+        :param accel_scale: move acceleration scaling factor 0.0 - 1.0
+
+            .. deprecated:: 3.1.1
+                use accel instead
+
+        :param a: move acceleration scaling factor 0.0 - 1.0
+
+            .. deprecated:: 3.1.1
+                use accel instead
+
+        :param v: move velocity scaling factor 0.0 - 1.0
+
+            .. deprecated:: 3.1.1
+                use velocity_probe instead
+
+        :param v_retract: velocity scaling factor to use during retract phase
+
+            .. deprecated:: 3.1.1
+                use velocity_retract instead
 
         **Examples**
 
         .. code-block:: python
 
-            contact_pose = probel(probe_goal_pose, a=0.5, v=0.01, v_retract=0.1, away=False, check_retract_contact=False)
+            contact_pose = probel(probe_goal_pose, velocity_probe=0.01, velocity_retract=0.1, away=False, check_retract_contact=False)
 
         """
         super().__init__()

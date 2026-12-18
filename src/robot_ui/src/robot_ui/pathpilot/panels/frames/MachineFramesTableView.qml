@@ -69,6 +69,22 @@ PathPilotTableView {
           onValueUpdated: function (value) {
             d.setPoseAxis(model.name, model.uuid, model.pose, model.axis, Units.toRos(value, Config.user.linearUnit));
           }
+          Keys.onReturnPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onEnterPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onTabPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onBacktabPressed: function (event) {
+            event.accepted = true;
+            root.focusPreviousCell(row, column);
+          }
         }
       }
     }
@@ -95,6 +111,22 @@ PathPilotTableView {
 
           onValueUpdated: function (value) {
             d.setPoseAxis(model.name, model.uuid, model.pose, model.axis, Units.toRos(value, Config.user.angularUnit));
+          }
+          Keys.onReturnPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onEnterPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onTabPressed: function (event) {
+            event.accepted = true;
+            root.focusCell(row, column + 1);
+          }
+          Keys.onBacktabPressed: function (event) {
+            event.accepted = true;
+            root.focusPreviousCell(row, column);
           }
         }
       }

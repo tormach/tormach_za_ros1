@@ -1,0 +1,1177 @@
+#!/usr/bin/env python3
+"""Plan and publish a static TCP toolpath when a simple TRPL program loads."""
+
+import hashlib
+import math
+import os
+import threading
+from functools import lru_cache
+
+import PyKDL
+import rospy
+from cartesian_state_msgs.srv import (
+    GetCurrentJointValues,
+    GetCurrentJointValuesRequest,
+    GetPose,
+    GetPoseRequest,
+)
+from moveit_msgs.msg import (
+    BoundingVolume,
+    Constraints,
+    JointConstraint,
+    MoveItErrorCodes,
+    MotionPlanRequest,
+    OrientationConstraint,
+    PositionConstraint,
+    RobotState,
+)
+from moveit_msgs.srv import (
+    GetMotionPlan,
+    GetMotionPlanRequest,
+    GetPositionIK,
+    GetPositionIKRequest,
+)
+from robot_command.interfaces.frame_interface import (
+    ToolFrameInterface,
+    UserFrameInterface,
+)
+from robot_command.rpl import Pose
+from robot_command.gcode.parser import (
+    GCodeError, arc_points, parse as parse_gcode,
+)
+from robot_command_msgs.msg import InterpreterState, ProgramPosition
+from robot_toolpath import (
+    TraceHistory,
+    from_ros_trajectory,
+    make_document,
+    parse_simple_program,
+    trajectory_chunk,
+)
+from robot_toolpath.rviz import to_marker_array
+from geometry_msgs.msg import Point, PoseStamped
+from sensor_msgs.msg import JointState
+from shape_msgs.msg import SolidPrimitive
+from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger, TriggerResponse
+from tf2_geometry_msgs import transform_to_kdl
+from visualization_msgs.msg import Marker, MarkerArray
+
+
+class PreviewCancelled(RuntimeError):
+    pass
+
+
+@lru_cache(maxsize=16)
+def _parsed_gcode(path, mtime_ns, size):
+    return parse_gcode(path)
+
+
+class ToolpathPreviewNode:
+    POSITION_TOPIC = '/robot_command/program_position'
+    STATE_TOPIC = '/robot_command/interpreter_state'
+    MARKER_TOPIC = '/toolpath_preview/markers'
+    PROGRESS_TOPIC = '/toolpath_preview/progress_markers'
+    JOG_TRACE_TOPIC = '/toolpath_preview/jog_markers'
+    NOTICE_TOPIC = '/toolpath_preview/notice'
+    POSE_TOPIC = '/world_pose_states_throttle'
+    JOG_ACTIVE_TOPIC = '/jog/active'
+    CLEAR_HISTORY_SERVICE = '/toolpath_preview/clear_history'
+    SAFE_STATES = (
+        InterpreterState.STATE_IDLE,
+        InterpreterState.STATE_STOPPED,
+        InterpreterState.STATE_LOAD_ERROR,
+    )
+    TRACE_STYLES = {
+        'progress': ('tcp_program_progress', (0.95, 0.08, 0.06, 1.0), 1.5),
+        'jog': ('tcp_jog_trace', (1.0, 0.82, 0.05, 1.0), 1.0),
+    }
+
+    def __init__(self):
+        self.group_name = rospy.get_param('moveit/move_group')
+        self.joint_names = rospy.get_param('/moveit/joint_names')
+        self.world_frame = rospy.get_param(
+            'moveit/pose_reference_frame', 'world'
+        )
+        self.tool_link = rospy.get_param('moveit/tool_reference_frame', 'tool0')
+        self.position_tolerance = rospy.get_param(
+            'moveit/goal_position_tolerance', 0.001
+        )
+        self.orientation_tolerance = rospy.get_param(
+            'moveit/goal_orientation_tolerance', 0.01
+        )
+        self.joint_tolerance = rospy.get_param(
+            'moveit/goal_joint_tolerance', 0.001
+        )
+        self.planning_time = rospy.get_param('moveit/planning_time', 0.5)
+        self.sample_interval = rospy.get_param('~sample_interval_s', 0.02)
+        self.line_width = rospy.get_param('~line_width_m', 0.0015)
+        self.trace_distance = rospy.get_param(
+            '~trace_minimum_distance_m', 0.0005
+        )
+        self.trace_maximum_points = rospy.get_param(
+            '~trace_maximum_points', 10000
+        )
+        trace_publish_hz = rospy.get_param('~trace_publish_hz', 5.0)
+        if trace_publish_hz <= 0:
+            raise ValueError('trace_publish_hz must be positive')
+        self.entry_tolerance = rospy.get_param(
+            '~entry_waypoint_tolerance_m', 0.002
+        )
+
+        self._lock = threading.Lock()
+        self._work_lock = threading.Lock()
+        self._work_event = threading.Event()
+        self._work = None
+        self._revision = 0
+        self._frame_timer = None
+        self._state = InterpreterState.STATE_UNDEFINED
+        self._context = InterpreterState.CONTEXT_UNDEFINED
+        self._pending = None
+        self._last_signature = None
+        self._loaded_filename = None
+        self._loaded_source = None
+        self._preview_ready = False
+        self._state_dependent_start = False
+        self._trace_lock = threading.Lock()
+        self._progress = TraceHistory(
+            minimum_distance_m=self.trace_distance,
+            maximum_points=self.trace_maximum_points,
+        )
+        self._jog_trace = TraceHistory(
+            minimum_distance_m=self.trace_distance,
+            maximum_points=self.trace_maximum_points,
+        )
+        self._trace_mode = None
+        self._entry_target_xyz = None
+        self._progress_armed = False
+        self._jog_active = False
+        self._dirty_traces = set()
+
+        self._markers = rospy.Publisher(
+            self.MARKER_TOPIC, MarkerArray, queue_size=1, latch=True
+        )
+        self._progress_markers = rospy.Publisher(
+            self.PROGRESS_TOPIC, MarkerArray, queue_size=1, latch=True
+        )
+        self._jog_markers = rospy.Publisher(
+            self.JOG_TRACE_TOPIC, MarkerArray, queue_size=1, latch=True
+        )
+        self._notice = rospy.Publisher(
+            self.NOTICE_TOPIC, String, queue_size=1, latch=True
+        )
+        self._traces = {
+            'progress': (self._progress_markers, self._progress),
+            'jog': (self._jog_markers, self._jog_trace),
+        }
+        self._plan = rospy.ServiceProxy('plan_kinematic_path', GetMotionPlan)
+        self._ik = rospy.ServiceProxy('compute_ik', GetPositionIK)
+        self._current_joints = rospy.ServiceProxy(
+            'joints_to_pose/get_current_joint_values', GetCurrentJointValues
+        )
+        self._fk = rospy.ServiceProxy(
+            'joints_to_pose/get_pose', GetPose
+        )
+
+        timeout = rospy.get_param('ros_wait_timeout_s', 10.0)
+        for service in (self._plan, self._ik, self._current_joints, self._fk):
+            service.wait_for_service(timeout=timeout)
+        self._user_frames = UserFrameInterface()
+        self._tool_frames = ToolFrameInterface(
+            tf_buffer=self._user_frames.tf_buffer
+        )
+        self._user_frames.on_change(self._on_frame_changed)
+        self._tool_frames.on_change(self._on_frame_changed)
+        self._state_sub = rospy.Subscriber(
+            self.STATE_TOPIC, InterpreterState, self._on_state, queue_size=10
+        )
+        self._position_sub = rospy.Subscriber(
+            self.POSITION_TOPIC,
+            ProgramPosition,
+            self._on_position,
+            queue_size=10,
+        )
+        self._pose_sub = rospy.Subscriber(
+            self.POSE_TOPIC, PoseStamped, self._on_pose, queue_size=1
+        )
+        self._jog_active_sub = rospy.Subscriber(
+            self.JOG_ACTIVE_TOPIC, Bool, self._on_jog_active, queue_size=1
+        )
+        self._clear_history_service = rospy.Service(
+            self.CLEAR_HISTORY_SERVICE, Trigger, self._on_clear_history
+        )
+        self._trace_timer = rospy.Timer(
+            rospy.Duration.from_sec(1.0 / trace_publish_hz), self._flush_traces
+        )
+        self._publish_trace('progress')
+        self._publish_trace('jog')
+        self._worker = threading.Thread(
+            target=self._run_generation, daemon=True, name='toolpath-preview'
+        )
+        self._worker.start()
+
+    def shutdown(self):
+        self._work_event.set()
+        if self._frame_timer:
+            self._frame_timer.cancel()
+        self._state_sub.unregister()
+        self._position_sub.unregister()
+        self._pose_sub.unregister()
+        self._jog_active_sub.unregister()
+        self._clear_history_service.shutdown()
+        self._trace_timer.shutdown()
+        self._user_frames.shutdown()
+        self._tool_frames.shutdown()
+
+    def _on_frame_changed(self, *_):
+        with self._lock:
+            if not self._loaded_filename:
+                return
+            self._revision += 1
+            self._preview_ready = False
+            if self._state not in self.SAFE_STATES:
+                self._pending = self._loaded_filename
+                return
+            if self._frame_timer:
+                self._frame_timer.cancel()
+            self._frame_timer = threading.Timer(
+                0.25, self._refresh_frame, args=(self._revision,)
+            )
+            self._frame_timer.start()
+        self._publish_clear()
+
+    def _refresh_frame(self, revision):
+        for frame in (self._user_frames, self._tool_frames):
+            if not frame.wait_for_active_transform():
+                rospy.logwarn('Preview frame transform did not update in time')
+        with self._lock:
+            if revision != self._revision:
+                return
+            self._frame_timer = None
+            filename = self._loaded_filename
+            if not filename or rospy.is_shutdown():
+                return
+            if self._state in self.SAFE_STATES:
+                self._revision += 1
+                start = (filename, self._revision)
+                self._pending = None
+            else:
+                self._pending = filename
+                start = None
+        if start:
+            self._start(*start)
+
+    def _is_current(self, revision):
+        with self._lock:
+            return (
+                self._revision == revision and self._state in self.SAFE_STATES
+            )
+
+    def _on_state(self, message):
+        start = None
+        with self._lock:
+            previous_state = self._state
+            previous_context = self._context
+            self._state = message.state
+            self._context = message.context
+            if (
+                message.state not in self.SAFE_STATES
+                and message.state != previous_state
+            ):
+                self._revision += 1
+                if self._loaded_filename and not self._preview_ready:
+                    self._pending = self._loaded_filename
+            elif (
+                message.state in self.SAFE_STATES
+                and (
+                    self._pending is not None
+                    or (
+                        previous_state not in self.SAFE_STATES
+                        and self._state_dependent_start
+                        and self._loaded_filename
+                    )
+                )
+            ):
+                self._revision += 1
+                start = (self._pending or self._loaded_filename, self._revision)
+                self._pending = None
+        if start:
+            self._start(*start)
+        if (
+            previous_state != message.state
+            or previous_context != message.context
+        ):
+            with self._trace_lock:
+                self._trace_mode = None
+                resuming = (
+                    previous_context == InterpreterState.CONTEXT_PROGRAM
+                    and previous_state
+                    in (
+                        InterpreterState.STATE_PAUSED,
+                        InterpreterState.STATE_PAUSED_ACTIVE,
+                    )
+                )
+                if (
+                    message.state == InterpreterState.STATE_RUNNING
+                    and message.context == InterpreterState.CONTEXT_PROGRAM
+                    and not resuming
+                ):
+                    self._progress_armed = False
+
+    def _on_position(self, message):
+        if not message.filename:
+            with self._lock:
+                if self._frame_timer:
+                    self._frame_timer.cancel()
+                    self._frame_timer = None
+                self._revision += 1
+                self._last_signature = None
+                self._loaded_filename = None
+                self._loaded_source = None
+                self._preview_ready = False
+                self._state_dependent_start = False
+                self._pending = None
+            self._publish_clear()
+            self._clear_progress()
+            return
+        with self._lock:
+            if (message.line_number != 0
+                    and message.filename == self._loaded_filename):
+                return
+        try:
+            stat = os.stat(message.filename)
+            signature = (message.filename, stat.st_mtime_ns, stat.st_size)
+        except OSError as exc:
+            rospy.logwarn('Cannot preview %s: %s', message.filename, exc)
+            return
+        with self._lock:
+            if signature == self._last_signature:
+                return
+        try:
+            with open(message.filename) as source_file:
+                source = source_file.read()
+        except OSError as exc:
+            rospy.logwarn('Cannot read preview source %s: %s', message.filename, exc)
+            return
+        with self._lock:
+            if signature == self._last_signature:
+                return
+            if self._frame_timer:
+                self._frame_timer.cancel()
+                self._frame_timer = None
+            self._last_signature = signature
+            self._loaded_filename = message.filename
+            self._loaded_source = source
+            self._preview_ready = False
+            self._state_dependent_start = False
+            self._revision += 1
+            if self._state in self.SAFE_STATES:
+                start = (message.filename, self._revision)
+            else:
+                self._pending = message.filename
+                start = None
+        self._publish_clear()
+        self._clear_progress()
+        if start:
+            self._start(*start)
+
+    def _on_jog_active(self, message):
+        stopped = False
+        with self._trace_lock:
+            active = bool(message.data)
+            if active != self._jog_active:
+                stopped = self._jog_active and not active
+                self._jog_active = active
+                self._trace_mode = None
+        if stopped and self._state_dependent_start:
+            self._on_frame_changed()
+
+    @staticmethod
+    def _distance(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+    def _on_pose(self, message):
+        point = (
+            message.pose.position.x,
+            message.pose.position.y,
+            message.pose.position.z,
+        )
+        with self._lock:
+            state = self._state
+            context = self._context
+        with self._trace_lock:
+            jog_active = self._jog_active
+        if (
+            state == InterpreterState.STATE_RUNNING
+            and context == InterpreterState.CONTEXT_PROGRAM
+        ):
+            mode = 'progress'
+        elif jog_active:
+            mode = 'jog'
+        else:
+            mode = None
+
+        publish = None
+        with self._trace_lock:
+            if mode != self._trace_mode:
+                if mode == 'progress':
+                    if self._progress_armed:
+                        self._progress.begin()
+                elif mode == 'jog':
+                    self._jog_trace.begin()
+                self._trace_mode = mode
+            if mode == 'progress':
+                if not self._progress_armed:
+                    target = self._entry_target_xyz
+                    if target is None:
+                        self._progress_armed = True
+                        self._progress.begin(point)
+                    elif self._distance(point, target) <= self.entry_tolerance:
+                        self._progress_armed = True
+                        self._progress.begin(target)
+                if self._progress_armed and self._progress.add(point):
+                    publish = 'progress'
+            elif mode == 'jog' and self._jog_trace.add(point):
+                publish = 'jog'
+
+            if publish:
+                self._dirty_traces.add(publish)
+
+    def _trace_message(self, history, namespace, color, width_scale):
+        message = MarkerArray()
+        clear = Marker()
+        clear.action = Marker.DELETEALL
+        message.markers.append(clear)
+        for index, strip in enumerate(history.snapshot()):
+            marker = Marker()
+            marker.header.frame_id = self.world_frame
+            marker.ns = namespace
+            marker.id = index
+            marker.type = Marker.LINE_STRIP
+            marker.action = Marker.ADD
+            marker.pose.orientation.w = 1.0
+            marker.scale.x = self.line_width * width_scale
+            marker.color.r, marker.color.g, marker.color.b, marker.color.a = (
+                color
+            )
+            marker.points = [Point(x=x, y=y, z=z) for x, y, z in strip]
+            message.markers.append(marker)
+        return message
+
+    def _publish_trace(self, kind):
+        publisher, history = self._traces[kind]
+        namespace, color, width_scale = self.TRACE_STYLES[kind]
+        publisher.publish(
+            self._trace_message(history, namespace, color, width_scale)
+        )
+
+    def _flush_traces(self, _event=None):
+        with self._trace_lock:
+            dirty = self._dirty_traces
+            self._dirty_traces = set()
+        for kind in dirty:
+            self._publish_trace(kind)
+
+    def _clear_progress(self):
+        with self._trace_lock:
+            self._progress.clear()
+            self._progress_armed = False
+            self._entry_target_xyz = None
+            self._dirty_traces.discard('progress')
+            if self._trace_mode == 'progress':
+                self._trace_mode = None
+        self._publish_trace('progress')
+
+    def _on_clear_history(self, _request):
+        with self._trace_lock:
+            self._progress.clear()
+            self._jog_trace.clear()
+            self._trace_mode = None
+            self._dirty_traces.clear()
+        self._publish_trace('progress')
+        self._publish_trace('jog')
+        return TriggerResponse(
+            success=True, message='Cleared program and jog history'
+        )
+
+    def _start(self, filename, revision):
+        with self._work_lock:
+            self._work = (filename, revision)
+            self._work_event.set()
+
+    def _run_generation(self):
+        while not rospy.is_shutdown():
+            self._work_event.wait(0.5)
+            with self._work_lock:
+                work = self._work
+                self._work = None
+                self._work_event.clear()
+            if work:
+                self._generate(*work)
+
+    def _publish_clear(self):
+        self._notice.publish(String(data=''))
+        message = MarkerArray()
+        marker = Marker()
+        marker.action = Marker.DELETEALL
+        message.markers.append(marker)
+        self._markers.publish(message)
+
+    def _check_cancelled(self, revision):
+        if not self._is_current(revision) or rospy.is_shutdown():
+            raise PreviewCancelled()
+
+    @staticmethod
+    def _frame_kdl(interface, name, override):
+        if override is not None:
+            return Pose(*override.values).to_kdl_frame()
+        transform = interface.get_transform(name)
+        if transform is None:
+            raise ValueError(f'frame {name!r} is unavailable')
+        return transform_to_kdl(transform)
+
+    def _user_pose(self, target, move):
+        pose = Pose(*target.values)
+        active_user = move.user_frame
+        if active_user:
+            pose = Pose.from_kdl_frame(
+                self._frame_kdl(
+                    self._user_frames, active_user, move.user_frame_pose
+                ) * pose.to_kdl_frame()
+            )
+        return pose
+
+    def _transform_pose_target(self, target, move):
+        pose = self._user_pose(target, move)
+        active_tool = move.tool_frame
+        if active_tool:
+            pose = Pose.from_kdl_frame(
+                pose.to_kdl_frame() * self._frame_kdl(
+                    self._tool_frames, active_tool, move.tool_frame_pose
+                ).Inverse()
+            )
+        return pose.to_ros_pose()
+
+    def _target_xyz(self, target, move):
+        if target.kind == 'joints':
+            return self._tcp_xyz(self.joint_names, target.values, move)
+        point = self._user_pose(target, move).to_ros_pose().position
+        return point.x, point.y, point.z
+
+    def _gcode_chunks(self, move, program_file, index):
+        path = os.path.expanduser(move.parameters['path'])
+        if not os.path.isabs(path):
+            path = os.path.join(os.path.dirname(program_file), path)
+        path = os.path.abspath(path)
+        try:
+            stat = os.stat(path)
+        except OSError as exc:
+            raise ValueError(
+                f'G-code file {path!r} is unavailable; check its path '
+                'relative to the robot program'
+            ) from exc
+        try:
+            program = _parsed_gcode(path, stat.st_mtime_ns, stat.st_size)
+        except (GCodeError, OSError) as exc:
+            raise ValueError(f'{os.path.basename(path)}: {exc}') from exc
+        if not program.moves:
+            raise ValueError(f'{os.path.basename(path)} has no G-code moves')
+        scale = 0.001 if program.units == 'mm' else 0.0254
+        frame = (
+            self._frame_kdl(
+                self._user_frames, move.user_frame, move.user_frame_pose
+            ) if move.user_frame else PyKDL.Frame()
+        )
+
+        def world(point):
+            vector = frame * PyKDL.Vector(
+                *(value * scale for value in point)
+            )
+            return (vector[0], vector[1], vector[2])
+
+        chunks = []
+        first = world(program.moves[0].start)
+        for motion in program.moves:
+            kind = 'rapid' if motion.kind == 'rapid' else 'movel'
+            if (
+                not chunks or chunks[-1]['motion_kind'] != kind
+                or chunks[-1]['op'] != motion.op
+            ):
+                chunks.append(dict(
+                    id=f'gcode-{index}-{len(chunks)}',
+                    motion_kind=kind,
+                    quality='generated',
+                    points_xyz=list(world(motion.start)),
+                    sources=[dict(file=path, line=motion.line, occurrence=1)],
+                    op=motion.op,
+                ))
+            points = (
+                arc_points(
+                    motion, 0.0001 / scale,
+                    max_step_rad=math.radians(3),
+                )
+                if motion.kind == 'arc' else [motion.end]
+            )
+            for point in points:
+                chunks[-1]['points_xyz'].extend(world(point))
+        for chunk in chunks:
+            del chunk['op']
+        return chunks, first, world(program.moves[-1].end)
+
+    def _waypoint_markers(self, moves):
+        markers = []
+        seen = set()
+        for move in moves:
+            name = move.target_name
+            if not name:
+                continue
+            try:
+                xyz = self._target_xyz(move.target, move)
+            except Exception as exc:
+                rospy.logwarn('Cannot display waypoint %s: %s', name, exc)
+                continue
+            if (name, xyz) in seen:
+                continue
+            seen.add((name, xyz))
+            for offset, kind in enumerate((Marker.SPHERE, Marker.TEXT_VIEW_FACING)):
+                marker = Marker()
+                marker.header.frame_id = self.world_frame
+                marker.ns = 'tcp_program_waypoints'
+                marker.id = len(markers)
+                marker.type = kind
+                marker.action = Marker.ADD
+                marker.pose.orientation.w = 1.0
+                marker.pose.position = Point(*xyz)
+                marker.color.r = 0.0
+                marker.color.g = 0.82
+                marker.color.b = 0.83
+                marker.color.a = 1.0
+                if offset:
+                    marker.pose.position.z += 0.03
+                    marker.scale.z = 0.025
+                    marker.text = name
+                else:
+                    marker.scale.x = marker.scale.y = marker.scale.z = 0.016
+                markers.append(marker)
+        return markers
+
+    def _nominal_remainder(
+        self, moves, failed_at, first_move, entry_target, chunks, filename
+    ):
+        previous = (
+            tuple(chunks[-1]['points_xyz'][-3:]) if chunks else entry_target
+        )
+        if previous is None:
+            previous = self._target_xyz(first_move.target, first_move)
+        for index, move in moves[failed_at:]:
+            if index == 0:  # The entry move is omitted from the preview.
+                continue
+            target = self._target_xyz(move.target, move)
+            points = [*previous]
+            if move.interim is not None:
+                points.extend(self._target_xyz(move.interim, move))
+            points.extend(target)
+            chunks.append(
+                dict(
+                    id=f'unplanned-move-{index + 1}',
+                    motion_kind=move.kind,
+                    quality='nominal',
+                    status='failed',
+                    points_xyz=points,
+                    sources=[dict(file=filename, line=move.line,
+                                  occurrence=move.occurrence)],
+                )
+            )
+            previous = target
+
+    def _pose_constraints(self, pose):
+        constraints = Constraints()
+        position = PositionConstraint()
+        position.header.frame_id = self.world_frame
+        position.link_name = self.tool_link
+        region = BoundingVolume()
+        primitive = SolidPrimitive()
+        primitive.type = SolidPrimitive.SPHERE
+        primitive.dimensions = [self.position_tolerance]
+        region.primitives.append(primitive)
+        region.primitive_poses.append(pose)
+        position.constraint_region = region
+        position.weight = 1.0
+        constraints.position_constraints.append(position)
+        orientation = OrientationConstraint()
+        orientation.header.frame_id = self.world_frame
+        orientation.link_name = self.tool_link
+        orientation.orientation = pose.orientation
+        orientation.absolute_x_axis_tolerance = self.orientation_tolerance
+        orientation.absolute_y_axis_tolerance = self.orientation_tolerance
+        orientation.absolute_z_axis_tolerance = self.orientation_tolerance
+        orientation.weight = 1.0
+        constraints.orientation_constraints.append(orientation)
+        return constraints
+
+    def _joint_constraints(self, positions):
+        constraints = Constraints()
+        for name, position in zip(self.joint_names, positions):
+            constraints.joint_constraints.append(
+                JointConstraint(
+                    joint_name=name,
+                    position=position,
+                    tolerance_above=self.joint_tolerance,
+                    tolerance_below=self.joint_tolerance,
+                    weight=1.0,
+                )
+            )
+        return constraints
+
+    def _pose_ik(self, pose, start_state):
+        request = GetPositionIKRequest()
+        request.ik_request.group_name = self.group_name
+        request.ik_request.robot_state = start_state
+        request.ik_request.avoid_collisions = True
+        request.ik_request.ik_link_name = self.tool_link
+        request.ik_request.pose_stamped.header.frame_id = self.world_frame
+        request.ik_request.pose_stamped.pose = pose
+        request.ik_request.timeout = rospy.Duration.from_sec(self.planning_time)
+        response = self._ik(request)
+        if response.error_code.val != MoveItErrorCodes.SUCCESS:
+            raise ValueError(
+                f'IK failed with MoveIt code {response.error_code.val}'
+            )
+        by_name = dict(
+            zip(
+                response.solution.joint_state.name,
+                response.solution.joint_state.position,
+            )
+        )
+        try:
+            return [by_name[name] for name in self.joint_names]
+        except KeyError as exc:
+            raise ValueError(
+                f'IK result omitted joint {exc.args[0]!r}'
+            ) from exc
+
+    def _target_pose(self, target, move):
+        if target.kind == 'pose':
+            return self._transform_pose_target(target, move)
+        response = self._fk(
+            GetPoseRequest(
+                joint_state=JointState(
+                    name=list(self.joint_names),
+                    position=list(target.values),
+                ),
+                tool_frame_id=self.tool_link,
+                base_frame_id=self.world_frame,
+            )
+        )
+        if not response.success:
+            raise ValueError('interim waypoint forward kinematics failed')
+        return response.pose
+
+    def _plan_move(self, move, start_state):
+        request = MotionPlanRequest()
+        request.group_name = self.group_name
+        request.start_state = start_state
+        request.pipeline_id = 'pilz_industrial_motion_planner'
+        request.planner_id = {
+            'movel': 'LIN', 'movej': 'PTP', 'movec': 'CIRC'
+        }[move.kind]
+        request.allowed_planning_time = self.planning_time
+        request.num_planning_attempts = 1
+        # TODO: Match execution's per-move scales; Pilz feasibility can vary.
+        request.max_velocity_scaling_factor = 1.0
+        request.max_acceleration_scaling_factor = 1.0
+        if move.target.kind == 'joints':
+            goal = self._joint_constraints(move.target.values)
+        else:
+            pose = self._transform_pose_target(move.target, move)
+            if move.kind == 'movej':
+                goal = self._joint_constraints(self._pose_ik(pose, start_state))
+            else:
+                goal = self._pose_constraints(pose)
+        request.goal_constraints.append(goal)
+        if move.interim is not None:
+            interim = self._target_pose(move.interim, move)
+            constraint = PositionConstraint()
+            constraint.header.frame_id = self.world_frame
+            constraint.link_name = self.tool_link
+            region = BoundingVolume()
+            primitive = SolidPrimitive()
+            primitive.type = SolidPrimitive.SPHERE
+            primitive.dimensions = [float('inf')]
+            region.primitives.append(primitive)
+            region.primitive_poses.append(interim)
+            constraint.constraint_region = region
+            constraint.weight = 1.0
+            request.path_constraints.name = 'interim'
+            request.path_constraints.position_constraints.append(constraint)
+        response = self._plan(GetMotionPlanRequest(motion_plan_request=request))
+        result = response.motion_plan_response
+        if (
+            result.error_code.val == MoveItErrorCodes.PLANNING_FAILED
+            and move.kind in ('movel', 'movec')
+            and move.parameters.get('strict_limits', False) is False
+        ):
+            # Runtime permits scaling correction for non-strict Cartesian moves.
+            # Preview with conservative limits without changing shared Pilz state.
+            request.max_velocity_scaling_factor = 0.1
+            request.max_acceleration_scaling_factor = 0.1
+            result = self._plan(
+                GetMotionPlanRequest(motion_plan_request=request)
+            ).motion_plan_response
+        if result.error_code.val != MoveItErrorCodes.SUCCESS:
+            raise ValueError(
+                f'{move.kind} planning failed with MoveIt code '
+                f'{result.error_code.val}'
+            )
+        return result.trajectory
+
+    def _next_start_state(self, trajectory):
+        joint_trajectory = trajectory.joint_trajectory
+        endpoint = joint_trajectory.points[-1]
+        state = RobotState()
+        state.joint_state = JointState(
+            name=list(joint_trajectory.joint_names),
+            position=list(endpoint.positions),
+        )
+        return state
+
+    def _joint_start_state(self, positions):
+        return RobotState(
+            joint_state=JointState(
+                name=list(self.joint_names), position=list(positions)
+            )
+        )
+
+    def _tcp_xyz(self, names, positions, move, tool=None):
+        by_name = dict(zip(names, positions))
+        ordered = [by_name[name] for name in self.joint_names]
+        response = self._fk(
+            GetPoseRequest(
+                joint_state=JointState(
+                    name=list(self.joint_names), position=ordered
+                ),
+                tool_frame_id=self.tool_link,
+                base_frame_id=self.world_frame,
+            )
+        )
+        if not response.success:
+            raise ValueError('forward kinematics failed')
+        pose = Pose.from_ros_pose(response.pose).to_kdl_frame()
+        if move.tool_frame:
+            if tool is None:
+                tool = self._frame_kdl(
+                    self._tool_frames, move.tool_frame, move.tool_frame_pose
+                )
+            pose = pose * tool
+        point = pose.p
+        return point[0], point[1], point[2]
+
+    def _generate(self, filename, revision):
+        try:
+            self._check_cancelled(revision)
+            with self._lock:
+                source = self._loaded_source
+            if source is None:
+                raise ValueError('program source is unavailable')
+            program = parse_simple_program(
+                source,
+                filename,
+                default_linear_unit=rospy.get_param(
+                    'user_config/linear_unit', 'm'
+                ),
+                default_angular_unit=rospy.get_param(
+                    'user_config/angular_unit', 'rad'
+                ),
+                default_time_unit=rospy.get_param('user_config/time_unit', 's'),
+                default_user_frame=self._user_frames.active_frame,
+                default_tool_frame=self._tool_frames.active_frame,
+            )
+            if not program.moves:
+                if program.diagnostics:
+                    raise ValueError(program.diagnostics[0]['message'])
+                with self._lock:
+                    if (
+                        self._revision != revision
+                        or self._state not in self.SAFE_STATES
+                    ):
+                        raise PreviewCancelled()
+                    with self._trace_lock:
+                        self._entry_target_xyz = None
+                        self._progress_armed = False
+                    self._publish_clear()
+                    self._preview_ready = True
+                    self._state_dependent_start = False
+                return
+            chunks = []
+            diagnostics = list(program.diagnostics)
+            start_warning = next(
+                (
+                    item
+                    for item in diagnostics
+                    if isinstance(item, dict)
+                    and item.get('kind') == 'state_dependent_start'
+                ),
+                None,
+            )
+            partial_warning = (
+                next(
+                    (
+                        item
+                        for item in diagnostics
+                        if isinstance(item, dict)
+                        and item.get('kind') != 'state_dependent_start'
+                    ),
+                    None,
+                )
+                if not program.complete
+                else None
+            )
+            planning_failed = False
+            failed_at = None
+            gcode_unverified = False
+            first_move = program.moves[0]
+            loop_unverified = program.loops and first_move.kind == 'run_gcode'
+            if first_move.target.kind == 'joints':
+                entry_target = self._tcp_xyz(
+                    self.joint_names, first_move.target.values, first_move
+                )
+                start_state = self._joint_start_state(first_move.target.values)
+                moves_to_plan = list(enumerate(program.moves[1:], 1))
+            elif first_move.kind == 'run_gcode':
+                start_state = None
+                entry_target = None
+                moves_to_plan = list(enumerate(program.moves))
+            else:
+                current = self._current_joints(GetCurrentJointValuesRequest())
+                start_state = RobotState(joint_state=current.joint_state)
+                entry_target = None
+                moves_to_plan = list(enumerate(program.moves))
+            if (
+                program.loops and len(program.moves) > 1
+                and first_move.kind != 'run_gcode'
+            ):
+                moves_to_plan.append((len(program.moves), first_move))
+
+            for offset, (index, move) in enumerate(moves_to_plan):
+                self._check_cancelled(revision)
+                source_location = {
+                    'file': filename,
+                    'line': move.line,
+                    'occurrence': move.occurrence,
+                }
+                if move.kind == 'run_gcode':
+                    try:
+                        generated, first_xyz, last_xyz = self._gcode_chunks(
+                            move, filename, index
+                        )
+                    except Exception as exc:
+                        diagnostics.append(dict(
+                            kind='planning_failure', message=str(exc),
+                            source=source_location,
+                        ))
+                        planning_failed = True
+                        failed_at = offset
+                        break
+                    chunks.extend(generated)
+                    if index == 0:
+                        entry_target = first_xyz
+                    start_state = None
+                    continue
+                if start_state is None:
+                    try:
+                        target_xyz = self._target_xyz(move.target, move)
+                        points = [*last_xyz]
+                        if move.interim is not None:
+                            points.extend(self._target_xyz(move.interim, move))
+                        points.extend(target_xyz)
+                    except Exception as exc:
+                        diagnostics.append(dict(
+                            kind='planning_failure', message=str(exc),
+                            source=source_location,
+                        ))
+                        planning_failed = True
+                        failed_at = offset
+                        break
+                    chunks.append(dict(
+                        id=f'unplanned-move-{index + 1}',
+                        motion_kind=move.kind,
+                        quality='conditional',
+                        points_xyz=points,
+                        sources=[source_location],
+                    ))
+                    gcode_unverified = True
+                    last_xyz = target_xyz
+                    if move.kind == 'movej' and move.target.kind == 'joints':
+                        start_state = self._joint_start_state(move.target.values)
+                    continue
+                try:
+                    trajectory = self._plan_move(move, start_state)
+                    if len(trajectory.joint_trajectory.points) == 1:
+                        endpoint = trajectory.joint_trajectory.points[0]
+                        if index == 0:
+                            entry_target = self._tcp_xyz(
+                                trajectory.joint_trajectory.joint_names,
+                                endpoint.positions,
+                                move,
+                            )
+                        start_state = self._next_start_state(trajectory)
+                        continue
+                    tool = (
+                        self._frame_kdl(
+                            self._tool_frames, move.tool_frame,
+                            move.tool_frame_pose,
+                        ) if move.tool_frame else None
+                    )
+                    chunk = trajectory_chunk(
+                        from_ros_trajectory(trajectory.joint_trajectory),
+                        lambda names, positions: self._tcp_xyz(
+                            names, positions, move, tool
+                        ),
+                        chunk_id=(
+                            'loop-close'
+                            if index == len(program.moves)
+                            else f'move-{index + 1}'
+                        ),
+                        motion_kind=move.kind,
+                        interval_s=self.sample_interval,
+                        include_knots=False,
+                        sources=[source_location],
+                        cancelled=lambda: not self._is_current(revision),
+                    )
+                except (PreviewCancelled, InterruptedError):
+                    raise
+                except Exception as exc:
+                    diagnostics.append(
+                        {
+                            'kind': 'planning_failure',
+                            'message': str(exc),
+                            'source': source_location,
+                        }
+                    )
+                    planning_failed = True
+                    failed_at = offset
+                    break
+                chunk['quality'] = 'planned'
+                if index == 0:
+                    points = chunk['points_xyz']
+                    entry_target = tuple(points[-3:])
+                else:
+                    chunks.append(chunk)
+                start_state = self._next_start_state(trajectory)
+            planned_chunk_count = len(chunks)
+            if (
+                planning_failed
+                and moves_to_plan[failed_at][1].kind != 'run_gcode'
+            ):
+                try:
+                    self._nominal_remainder(
+                        moves_to_plan, failed_at, first_move, entry_target,
+                        chunks, filename,
+                    )
+                except Exception as exc:
+                    rospy.logwarn('Cannot draw unplanned path: %s', exc)
+            self._check_cancelled(revision)
+            preview_id = hashlib.sha256(source.encode('utf-8')).hexdigest()[:24]
+            document = make_document(
+                chunks,
+                preview_id,
+                revision=revision,
+                quality='planned',
+                status=(
+                    'failed'
+                    if planning_failed and not planned_chunk_count
+                    else (
+                        'partial'
+                        if planning_failed or not program.complete
+                        or gcode_unverified or loop_unverified
+                        else 'complete'
+                    )
+                ),
+                frame=self.world_frame,
+                diagnostics=diagnostics,
+                metadata={'program_file': filename},
+            )
+            markers = to_marker_array(document, line_width_m=self.line_width)
+            markers.markers.extend(self._waypoint_markers(program.moves))
+            with self._lock:
+                if (
+                    self._revision != revision
+                    or self._state not in self.SAFE_STATES
+                ):
+                    raise PreviewCancelled()
+                with self._trace_lock:
+                    self._entry_target_xyz = entry_target
+                    self._progress_armed = False
+                self._markers.publish(markers)
+                notices = []
+                if start_warning:
+                    notices.append(start_warning['message'])
+                if any(move.kind == 'run_gcode' for move in program.moves):
+                    notices.append(
+                        'G-code lines show programmed TCP geometry; '
+                        'reachability is checked when the program runs.'
+                    )
+                if planning_failed:
+                    failure = diagnostics[-1]
+                    fallback = (
+                        'Purple lines show unverified waypoint geometry.'
+                        if len(chunks) > planned_chunk_count
+                        else 'No geometric path is available.'
+                    )
+                    notices.append(
+                        f'Planning failed at line {failure["source"]["line"]}: '
+                        f'{failure["message"]}. {fallback}'
+                    )
+                if partial_warning:
+                    line = partial_warning.get('source', {}).get('line')
+                    location = f' at line {line}' if line else ''
+                    notices.append(
+                        f'Preview stops{location}: {partial_warning["message"]}'
+                    )
+                if gcode_unverified:
+                    notices.append(
+                        'Motion after G-code is shown as unverified geometry '
+                        'until the next movej() to a joint waypoint.'
+                    )
+                if loop_unverified:
+                    notices.append(
+                        'The return to the G-code start on the next program '
+                        'loop is not previewed.'
+                    )
+                self._notice.publish(String(data='\n'.join(notices)))
+                self._preview_ready = True
+                self._state_dependent_start = first_move.target.kind != 'joints'
+            rospy.loginfo(
+                'Published TCP preview for %s: %d displayed moves, %d markers '
+                '(entry move omitted)',
+                filename,
+                len(chunks),
+                len(markers.markers),
+            )
+        except (PreviewCancelled, InterruptedError):
+            rospy.logdebug('Discarded stale TCP preview for %s', filename)
+        # A failed preview must not take down the rest of the UI launch.
+        except Exception as exc:
+            with self._lock:
+                current = (
+                    self._revision == revision
+                    and self._state in self.SAFE_STATES
+                )
+                if current:
+                    self._preview_ready = True
+            if current:
+                self._publish_clear()
+                with self._trace_lock:
+                    self._entry_target_xyz = None
+                self._notice.publish(String(data=f'No preview: {exc}'))
+                rospy.logwarn('TCP preview failed for %s: %s', filename, exc)
+
+
+def main():
+    rospy.init_node('toolpath_preview')
+    node = ToolpathPreviewNode()
+    rospy.on_shutdown(node.shutdown)
+    rospy.spin()
+
+
+if __name__ == '__main__':
+    main()

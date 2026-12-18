@@ -233,6 +233,60 @@ Rectangle {
       timer.cb = cb;
       timer.start();
     }
+
+    function findFocusableInput(item) {
+      for (var i = 0; i < item.children.length; i++) {
+        var child = item.children[i];
+        if (child.activeFocusOnTab)
+          return child;
+        var nested = findFocusableInput(child);
+        if (nested)
+          return nested;
+      }
+      return null;
+    }
+  }
+
+  function focusCell(row, col) {
+    if (row < 0 || row >= rowCount)
+      return;
+    if (col >= columnCount) {
+      focusCell(row + 1, 0);
+      return;
+    }
+    if (col < 0)
+      col = 0;
+    var cell = table.itemAtCell(col, row);
+    if (!cell)
+      return;
+    var input = d.findFocusableInput(cell);
+    if (input) {
+      selectRow(row, Qt.NoModifier);
+      input.forceActiveFocus();
+    } else if (col + 1 < columnCount) {
+      focusCell(row, col + 1);
+    }
+  }
+
+  function focusPreviousCell(row, col) {
+    var targetCol = col - 1;
+    var targetRow = row;
+    if (targetCol < 0) {
+      targetRow = row - 1;
+      targetCol = columnCount - 1;
+    }
+    if (targetRow < 0)
+      return;
+    var cell = table.itemAtCell(targetCol, targetRow);
+    if (!cell)
+      return;
+    var input = d.findFocusableInput(cell);
+    if (input) {
+      selectRow(targetRow, Qt.NoModifier);
+      input.forceActiveFocus();
+    } else {
+      focusPreviousCell(targetRow, targetCol);
+    }
   }
 
   Connections {

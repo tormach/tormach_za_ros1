@@ -1,5 +1,7 @@
 import os
 import shutil
+import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -25,6 +27,11 @@ class RvizConfig(QObject):
     targetChanged = Signal()
 
     CONFIG_NAME_SCHEME = "config_{0}.rviz"
+    PREVIEW_TOPICS = (
+        '/toolpath_preview/markers',
+        '/toolpath_preview/progress_markers',
+        '/toolpath_preview/jog_markers',
+    )
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -98,3 +105,44 @@ class RvizConfig(QObject):
 
         self._target = config_path.as_posix()
         self.targetChanged.emit()
+
+    @Slot(str, str)
+    def ensurePreviewDisplays(self, config_path, default_path):
+        if not config_path or config_path == default_path:
+            return
+        temporary = None
+        try:
+            with open(config_path) as f:
+                config = ruamel.yaml.load(f, Loader=ruamel.yaml.RoundTripLoader)
+            displays = config['Visualization Manager']['Displays']
+            existing = {item.get('Marker Topic') for item in displays}
+            missing = set(self.PREVIEW_TOPICS) - existing
+            if not missing:
+                return
+            with open(default_path) as f:
+                defaults = ruamel.yaml.load(f, Loader=ruamel.yaml.RoundTripLoader)
+            for item in defaults['Visualization Manager']['Displays']:
+                if item.get('Marker Topic') in missing:
+                    displays.append(deepcopy(item))
+                    missing.remove(item['Marker Topic'])
+            if missing:
+                raise ValueError('default RViz config lacks preview displays')
+            with tempfile.NamedTemporaryFile(
+                mode='w', dir=str(Path(config_path).parent), delete=False
+            ) as f:
+                temporary = f.name
+                ruamel.yaml.dump(config, f, Dumper=ruamel.yaml.RoundTripDumper)
+            os.chmod(temporary, os.stat(config_path).st_mode)
+            os.replace(temporary, config_path)
+        except (OSError, KeyError, TypeError, ValueError,
+                ruamel.yaml.YAMLError) as exc:
+            rospy.logwarn(
+                'Could not add program preview to RViz config %s: %s. '
+                'Recreate the config in Preview Settings.', config_path, exc
+            )
+        finally:
+            if temporary and os.path.exists(temporary):
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass

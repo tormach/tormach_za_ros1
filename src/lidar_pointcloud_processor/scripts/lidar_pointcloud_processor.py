@@ -26,7 +26,9 @@ from lidar_pointcloud_processor_msgs.srv import (
 )
 
 from sklearn.cluster import DBSCAN
+from collections import deque
 from datetime import datetime
+from threading import Lock
 
 from lidar_pointcloud_processor_msgs.srv import (
     FindClosestLidarRectangle,
@@ -104,6 +106,11 @@ class ROSPointCloudProcessor:
 
         self.pointclouds = []
         self.poses = []
+        # Latest poses regardless of lidar_status, for current-pose lookups
+        self.recent_poses = deque(maxlen=10)
+        # Callbacks for different topics run on separate threads. Keeps a pose
+        # from landing between scan seeding and the lidar_status flip.
+        self._pose_lock = Lock()
         self.lidar_status = False
         self.pointcloud_count = 0
         self.total_pointcloud_count = 0
@@ -149,14 +156,23 @@ class ROSPointCloudProcessor:
         )
 
     def lidar_status_callback(self, msg):
-        if msg.data and not self.lidar_status:
-            self.current_range_start = rospy.Time.now()
-        elif not msg.data and self.lidar_status:
-            self.lidar_status_ranges.append(
-                (self.current_range_start, rospy.Time.now())
-            )
-            self.current_range_start = None
-        self.lidar_status = msg.data
+        with self._pose_lock:
+            if msg.data and not self.lidar_status:
+                self.current_range_start = rospy.Time.now()
+                # Seed with poses from just before collection starts, so the
+                # first pointclouds of a scan have a pose on each side.
+                last_stamp = self.poses[-1][0] if self.poses else None
+                self.poses.extend(
+                    (stamp, pose)
+                    for stamp, pose in self.recent_poses
+                    if last_stamp is None or stamp > last_stamp
+                )
+            elif not msg.data and self.lidar_status:
+                self.lidar_status_ranges.append(
+                    (self.current_range_start, rospy.Time.now())
+                )
+                self.current_range_start = None
+            self.lidar_status = msg.data
 
     # def pointcloud_callback(self, msg):
     # self.total_pointcloud_count += 1
@@ -174,7 +190,13 @@ class ROSPointCloudProcessor:
             self.pointcloud_count += 1
 
     def pose_callback(self, msg):
-        self.poses.append((rospy.Time.now(), msg))
+        stamped_pose = (rospy.Time.now(), msg)
+        with self._pose_lock:
+            self.recent_poses.append(stamped_pose)
+            # Only buffer scan poses while collecting, or the list grows
+            # without bound on robots that never run a LiDAR program (ROB-1045).
+            if self.lidar_status:
+                self.poses.append(stamped_pose)
 
     def purge_lidar_data_callback(self, req):
         self.purge_data()
@@ -189,12 +211,14 @@ class ROSPointCloudProcessor:
         self.first_line_point = None
         rospy.loginfo("Stored pointcloud data has been purged.")
 
-    def interpolate_pose(self, target_time):
-        if not self.poses:
+    def interpolate_pose(self, target_time, poses=None):
+        if poses is None:
+            poses = self.poses
+        if not poses:
             return None
 
         nearest_poses = sorted(
-            self.poses, key=lambda x: abs((x[0] - target_time).to_sec())
+            poses, key=lambda x: abs((x[0] - target_time).to_sec())
         )[:2]
 
         if len(nearest_poses) < 2:
@@ -999,7 +1023,10 @@ class ROSPointCloudProcessor:
             return FindHighestLidarZResponse(0.0, False)
 
         # Transform pointcloud to world frame
-        pose = self.interpolate_pose(rospy.Time.now())
+        # Current pose; copy the deque, since pose_callback appends concurrently
+        pose = self.interpolate_pose(
+            rospy.Time.now(), list(self.recent_poses)
+        )
         if pose is None:
             rospy.logwarn("Failed to interpolate pose")
             return FindHighestLidarZResponse(0.0, False)

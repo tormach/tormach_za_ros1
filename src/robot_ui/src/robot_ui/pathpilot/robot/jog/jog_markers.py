@@ -1,10 +1,13 @@
 from math import pi
+from threading import Thread
+
 from PySide6.QtQml import QQmlPropertyMap, QPyQmlParserStatus, QmlElement
 from PySide6.QtCore import Property, Signal, Slot, QTimer, QObject
 
 import rospy
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Pose as RosPose
+from std_srvs.srv import Trigger
 from robot_common.joint_urdf import read_robot_description
 
 from ...base.resource_paths import STL_PATH
@@ -88,6 +91,8 @@ class JogMarkers(QPyQmlParserStatus):
 
         self._publish_timer = QTimer(self)
         self._marker_pub = None
+        self._clear_path_history = None
+        self._clear_history_thread = None
 
         ensure_cleanup(self._shutdown)
 
@@ -97,6 +102,9 @@ class JogMarkers(QPyQmlParserStatus):
     def componentComplete(self):
         self._marker_pub = rospy.Publisher(
             self.MARKER_TOPIC, MarkerArray, queue_size=1
+        )
+        self._clear_path_history = rospy.ServiceProxy(
+            '/toolpath_preview/clear_history', Trigger
         )
 
         self._publish_timer.timeout.connect(self._publish_markers)
@@ -334,6 +342,21 @@ class JogMarkers(QPyQmlParserStatus):
     @Slot()
     def _shutdown(self):
         self._publish_timer.stop()
+
+    @Slot()
+    def clearPathHistory(self):
+        if self._clear_history_thread and self._clear_history_thread.is_alive():
+            return
+        self._clear_history_thread = Thread(
+            target=self._clear_history, daemon=True
+        )
+        self._clear_history_thread.start()
+
+    def _clear_history(self):
+        try:
+            self._clear_path_history()
+        except rospy.ServiceException as exc:
+            rospy.logwarn('Could not clear TCP path history: %s', exc)
 
     def _read_robot_description(self):
         joint_order = []

@@ -1,0 +1,12 @@
+<launch>
+  <param name="test_module" value="$(find robot_command)/tests/toolpath"/>
+  <test
+      test-name="test_toolpath"
+      pkg="ros_pytest"
+      type="ros_pytest_runner"
+      time-limit="180.0"
+      >
+    <env name="TOOLPATH_CONTROLLER_INCLUDE"
+         value="$(find joint_trajectory_controller)/../../include"/>
+  </test>
+</launch>

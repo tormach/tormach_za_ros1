@@ -78,8 +78,8 @@ hardware_settings:
     - sim_startup_position: 0.0
     - max_pos: 3.1415
     - min_pos: -3.1415
-    - max_vel: 3.0
-    - max_acc: 12
+    - max_vel: 4.5
+    - max_acc: 48
     - max_torque: 66.56
     - torque_boost: 2
     - cmd_bandwidth: 400.0
@@ -102,8 +102,8 @@ hardware_settings:
     - sim_startup_position: 0.0
     - max_pos: 2.5
     - min_pos: -2.5
-    - max_vel: 3.87
-    - max_acc: 15
+    - max_vel: 5.8
+    - max_acc: 60
     - max_torque: 51.84
     - torque_boost: 2
     - cmd_bandwidth: 400.0
@@ -126,8 +126,8 @@ hardware_settings:
     - sim_startup_position: 0.0
     - max_pos: 6.3
     - min_pos: -6.3
-    - max_vel: 6.28
-    - max_acc: 24
+    - max_vel: 9.42
+    - max_acc: 96
     - max_torque: 32
     - torque_boost: 2
     - cmd_bandwidth: 400.0

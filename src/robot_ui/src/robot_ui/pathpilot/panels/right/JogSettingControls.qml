@@ -170,5 +170,12 @@ ColumnLayout {
         sidePosition: PathPilotToolTip.Side.Left
       }
     }
+
+    PathPilotButton {
+      Layout.fillWidth: true
+      implicitWidth: 120
+      text: qsTr("Clear Path History")
+      onClicked: Handlers.jog.jogMarkers.clearPathHistory()
+    }
   }
 }

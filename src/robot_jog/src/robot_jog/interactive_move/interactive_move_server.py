@@ -2,7 +2,7 @@ import time
 from collections import namedtuple
 from copy import deepcopy
 from functools import partial
-from math import pi
+from math import pi, radians
 from threading import Timer, Lock
 
 import rospy
@@ -47,6 +47,12 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
     TF_BUFFER_CACHE_TIME_S = 1200
     MIN_SCALING_CORRECTION_FACTOR = 0.005
     JOG_ACCELERATION_SCALE = 0.5
+    # Cartesian jog speeds at 100% jog rate; joint jogs move at the jog rate
+    # times the joint velocity limits
+    JOG_MAX_LINEAR_VELOCITY = 350 * 0.0254 / 60  # 350 in/min, in m/s
+    JOG_MAX_ANGULAR_VELOCITY = radians(30)  # rad/s
+    # distance of the target of a continuous linear jog, m
+    JOG_CONTINUOUS_DISTANCE = 0.4
 
     def __init__(self):
         super().__init__()
@@ -77,6 +83,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._timeout_timer = None
         self._targets = [None]  # stores 1 or more targets
         self._continuous = False
+        self._rotation_jog = False
         self._planning_frame = self._moveit.pose_reference_frame
         self._tool_frame = self._moveit.tool_reference_frame
 
@@ -200,6 +207,19 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             rospy.logwarn("Can't start jogging with jog rate set to 0.")
             self._set_failed(True)
             return
+        if isinstance(self._targets[-1], Pose):
+            # Cartesian jog: the jog rate is a fraction of the Cartesian jog
+            # speed, the scaling factor a fraction of the Cartesian limits
+            limits = '/robot_description_planning/cartesian_limits/'
+            if self._rotation_jog:
+                vel *= self.JOG_MAX_ANGULAR_VELOCITY / rospy.get_param(
+                    limits + 'max_rot_vel'
+                )
+            else:
+                vel *= self.JOG_MAX_LINEAR_VELOCITY / rospy.get_param(
+                    limits + 'max_trans_vel'
+                )
+            vel = min(vel, 1.0)
         self._moveit.max_velocity_scaling_factor = vel
         self._moveit.max_acceleration_scaling_factor = accel
 
@@ -402,6 +422,14 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         return [rp.pose for rp in ros_poses], True, is_current
 
     @staticmethod
+    def _is_rotation_jog(req):
+        # a Cartesian jog that changes only the orientation (a, b, c)
+        return all(
+            name in ('a', 'b', 'c') or value == 0.0
+            for name, value in zip(req.axis_names, req.values)
+        )
+
+    @staticmethod
     def _offset_modify_pose(pose, req):
         offset_pose = {
             'x': 0.0,
@@ -431,8 +459,8 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             pose[name] = req.values[i]
         return [pose]
 
-    @staticmethod
-    def _jog_modify_pose(pose, req):
+    @classmethod
+    def _jog_modify_pose(cls, pose, req):
         poses = [deepcopy(pose)]
 
         def add_intermediate_steps(name_, target, step):
@@ -455,9 +483,9 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                     add_intermediate_steps(name, pi, pi / 2)
             else:
                 if req.values[i] <= -1:
-                    poses[-1][name] = -5
+                    poses[-1][name] = pose[name] - cls.JOG_CONTINUOUS_DISTANCE
                 elif req.values[i] >= 1:
-                    poses[-1][name] = 5
+                    poses[-1][name] = pose[name] + cls.JOG_CONTINUOUS_DISTANCE
         return poses
 
     def _jog_offset_set_pose(self, req):
@@ -469,6 +497,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._set_completed(False)
             self._targets = ros_poses
             self._continuous = False
+            self._rotation_jog = self._is_rotation_jog(req)
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_absolute_set_pose(self, req):
@@ -480,6 +509,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._set_completed(False)
             self._targets = ros_poses
             self._continuous = False
+            self._rotation_jog = self._is_rotation_jog(req)
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_continuous_set_pose(self, req):
@@ -491,6 +521,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._set_completed(False)
             self._targets = ros_poses
             self._continuous = True
+            self._rotation_jog = self._is_rotation_jog(req)
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_offset_check_pose_reachable(self, req):

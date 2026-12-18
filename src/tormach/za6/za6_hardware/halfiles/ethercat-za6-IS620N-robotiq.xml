@@ -1,7 +1,19 @@
 <masters>
-  <master idx="0" appTimePeriod="1000000" refClockSyncCycles="1">
+  <!-- refClockSyncCycles="-1":  the HAL thread is phase-locked to the DC
+       reference clock (lcec PLL, pins lcec.0.pll-*), so SYNC0 always fires
+       sync0Shift after the start of the HAL cycle.  With "1" (master time
+       pushed to the reference clock) the SYNC0 phase within the HAL cycle
+       is random per startup, and so is how many cycles lose sync.  Works
+       together with hal_mgr/ec_send_first (lcec.0.write right after
+       lcec.0.read; hal_hardware.launch); sync0Shift 800 us then leaves
+       ~600 us between the frame and SYNC0.  The lock only holds while the
+       kernel applies no NTP frequency correction: rtapi_get_time() reads
+       CLOCK_MONOTONIC_RAW but the thread sleeps on CLOCK_MONOTONIC, so a
+       correction makes the frames drift through SYNC0 (measured 13 us/s
+       at -14 ppm on a ZA6, 2026-10-24). -->
+  <master idx="0" appTimePeriod="1000000" refClockSyncCycles="-1">
     <slave idx="0" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000"/>
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000"/>
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>
@@ -55,7 +67,7 @@
       </syncManager>
     </slave>
     <slave idx="1" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000" />
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000" />
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>
@@ -109,7 +121,7 @@
       </syncManager>
     </slave>
     <slave idx="2" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000" />
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000" />
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>
@@ -163,7 +175,7 @@
       </syncManager>
     </slave>
     <slave idx="3" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000" />
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000" />
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>
@@ -217,7 +229,7 @@
       </syncManager>
     </slave>
     <slave idx="4" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000" />
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000" />
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>
@@ -271,7 +283,7 @@
       </syncManager>
     </slave>
     <slave idx="5" type="generic" vid="00100000" pid="000c0108" configPdos="true">
-      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="500000" />
+      <dcConf assignActivate="300" sync0Cycle="*1" sync0Shift="800000" />
       <!-- Mailboxes -->
       <syncManager idx="0" dir="out"/>
       <syncManager idx="1" dir="in"/>

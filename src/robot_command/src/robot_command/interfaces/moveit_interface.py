@@ -1,8 +1,8 @@
+import math
 import threading
 import time
 from typing import Tuple, Union, List
 
-import actionlib
 import rospy
 from actionlib_msgs.msg import GoalStatus
 from control_msgs.msg import JointTrajectoryControllerState
@@ -39,7 +39,9 @@ from shape_msgs.msg import SolidPrimitive
 from geometry_msgs.msg import Pose as RosPose
 from trajectory_msgs.msg import JointTrajectoryPoint
 
+from .race_free_action_client import RaceFreeSimpleActionClient
 from ..rpl import Pose
+from .joints_to_pose_interface import JointsToPoseInterfaceSingleton
 from movej_ik_server.movej_ik_server_handler import (
     MovejIkServerHandler,
     inverted_robot_configs,
@@ -122,6 +124,9 @@ class PlanningErrorDetails:
     )
 
     ERROR_CODE_TO_MESSAGE = {
+        # Pilz's sequence capability reports blending and pipeline failures with these generic codes
+        MoveItErrorCodes.FAILURE: "Planning failed",
+        MoveItErrorCodes.PLANNING_FAILED: "Planning failed",
         MoveItErrorCodes.INVALID_MOTION_PLAN: "Invalid motion plan",
         MoveItErrorCodes.MOTION_PLAN_INVALIDATED_BY_ENVIRONMENT_CHANGE: "Motion plan invalidated by environment change",
         MoveItErrorCodes.CONTROL_FAILED: "Control failed",
@@ -322,13 +327,13 @@ class MoveItInterface:
 
         self._controller_state = PositionControllerState()
 
-        self._move_group_action = actionlib.SimpleActionClient(
+        self._move_group_action = RaceFreeSimpleActionClient(
             self.MOVE_GROUP_ACTION, MoveGroupAction
         )
-        self._seq_move_group_action = actionlib.SimpleActionClient(
+        self._seq_move_group_action = RaceFreeSimpleActionClient(
             self.SEQUENCE_MOVE_GROUP_ACTION, MoveGroupSequenceAction
         )
-        self._execute_trajectory_action = actionlib.SimpleActionClient(
+        self._execute_trajectory_action = RaceFreeSimpleActionClient(
             self.EXECUTE_TRAJECTORY_ACTION, ExecuteTrajectoryAction
         )
         self._retime_trajectory_srv = rospy.ServiceProxy(
@@ -439,6 +444,87 @@ class MoveItInterface:
             pass  # wait to prevent race condition in actionlib
         return self._planning_result
 
+    # the movej IK solution's FK must be this close to the target. The check catches a missing or
+    # unrelated solution; the IK server's analytic model can differ from the URDF by about 1 mm
+    MOVEJ_IK_POS_TOL_M = 5e-3
+    MOVEJ_IK_ROT_TOL_RAD = 0.01
+
+    # a calibrated robot: the movej IK solution may move this far (rad) when refined on the
+    # calibrated kinematics (the IK's own default: the solution on the seed's arm branch; a
+    # calibration's zero offsets and tilts add up to a few hundredths of a radian)
+    MOVEJ_REFINE_MAX_STEP = 0.2
+
+    def movej_pose_to_joints(self, target: Pose) -> List[float]:
+        """Joint target of movej() to a p[] target: the IK solution in the requested (or an allowed)
+        arm configuration, as chosen by the movej IK server; on a calibrated robot refined to
+        reach the target on the calibrated kinematics (_movej_refined). The server reports success
+        also where it only logged an error and returned no joints, or the current ones: a solution
+        counts when it has a value per joint and its FK is the target pose."""
+        joints, success = self._movej_handler.call_movej_ik_server(target)
+        if not success or joints is None or len(joints) != len(self.joint_names):
+            raise ValueError(
+                "Failed to find IK solution for movej() with p[] target"
+            )
+        # refine first: on a calibrated robot the nominal solution is off by up to a few cm
+        joints = self._movej_refined(target, joints)
+        if not self._movej_ik_fits(joints, target):
+            raise ValueError(
+                "Failed to find IK solution for movej() with p[] target"
+            )
+        return list(joints)
+
+    def _movej_ik_fits(self, joints, target: Pose) -> bool:
+        """FK of joints (joints_to_pose: tool0 in the planning frame, the pose the IK server solves
+        for) is at the target, within MOVEJ_IK_POS_TOL_M and MOVEJ_IK_ROT_TOL_RAD.
+        """
+        if joints is None or len(joints) != len(self.joint_names):
+            return False
+        if getattr(self, '_joints_to_pose', None) is None:
+            self._joints_to_pose = JointsToPoseInterfaceSingleton()
+        got = self._joints_to_pose.get_pose_from_joint_values(list(joints))
+        want = target.to_ros_pose()
+        dist = math.dist(
+            (got.position.x, got.position.y, got.position.z),
+            (want.position.x, want.position.y, want.position.z),
+        )
+        a, b = got.orientation, want.orientation
+        dot = min(1.0, abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w))
+        return (
+            dist <= self.MOVEJ_IK_POS_TOL_M
+            and 2 * math.acos(dot) <= self.MOVEJ_IK_ROT_TOL_RAD
+        )
+
+    def _movej_refined(self, target: Pose, joints) -> List[float]:
+        """joints (the movej IK server's solution, on the robot's nominal kinematics) refined on the
+        robot description's chain when that is calibrated: the solution nearest joints, in its arm
+        configuration, at which the calibrated robot reaches target (a tool0 pose in the world,
+        as the IK server solves for). On a nominal robot description joints is returned as is.
+        """
+        from ..tormach_planner import ros_glue
+
+        chain = getattr(self, '_calibrated_chain', None)
+        if chain is None:
+            chain = ros_glue.chain()
+            # FastChain.approx: the closed form is solved on the nearest nominal geometry and
+            # refined on the chain (a calibrated URDF); None or absent: nominal, nothing to do
+            chain = chain if getattr(chain, 'approx', None) else False
+            self._calibrated_chain = chain
+        if not chain:
+            return joints
+        try:
+            q = chain.ik(
+                ros_glue.to_frame(target),
+                joints,
+                max_step=self.MOVEJ_REFINE_MAX_STEP,
+            )
+        except RuntimeError as e:
+            rospy.logwarn(
+                'movej: the IK solution could not be refined on the calibrated '
+                f'kinematics ({e}); using the nominal solution'
+            )
+            return joints
+        return [float(x) for x in q]
+
     def create_sequence_item(
         self,
         target: Union[RosPose, Pose, List[float]],
@@ -509,6 +595,15 @@ class MoveItInterface:
     def stop(self):
         self._move_group_action.cancel_all_goals()
         self._execute_trajectory_action.cancel_all_goals()
+
+    def abandon_planning(self):
+        """Give up on a planning request that move_group has not answered: cancel it, stop tracking it
+        (a late result is ignored) and mark planning as no longer active."""
+        self._move_group_action.cancel_all_goals()
+        self._seq_move_group_action.cancel_all_goals()
+        self._move_group_action.stop_tracking_goal()
+        self._seq_move_group_action.stop_tracking_goal()
+        self._set_planning_active(False)
 
     def shutdown(self):
         self._move_group_action.cancel_all_goals()
@@ -627,21 +722,9 @@ class MoveItInterface:
             isinstance(target, Pose)
             and kwargs["planner_id"] == self.PTP_MOVE_PLANNER['planner_id']
         ):
-            # rospy.logwarn("movej_user_ik_service_call() returned: %s" % target)
-
-            (
-                my_target_joints,
-                success,
-            ) = self._movej_handler.call_movej_ik_server(target)
-
-            if success:
-                self._create_request_joint_goal_constraint(
-                    my_target_joints, request
-                )
-            else:
-                raise ValueError(
-                    "Failed to find IK solution for movej() with p[] target"
-                )
+            self._create_request_joint_goal_constraint(
+                self.movej_pose_to_joints(target), request
+            )
 
         elif isinstance(target, (RosPose, Pose)):
             if isinstance(target, Pose):
@@ -1017,16 +1100,27 @@ class MoveItInterface:
         )
         request = self._planning_goal.request.items[-1].req
         planning_time = response.planning_time
+        error_details = None
         if self._success:
             start_time = time.time()
             self._fix_plan_time_from_start(planned_trajectory)
             self._fix_plan_endpoint(planned_trajectory, request)
             planning_time += time.time() - start_time
+        else:
+            # Pilz's error details service only covers single-move generators (and is never
+            # cleared), so it can't describe a failed sequence: report the MoveIt error code;
+            # move_group logs the planner's own message
+            n = len(self._planning_goal.request.items)
+            error_details = PlanningErrorDetails(
+                error_code=response.error_code.val,
+                context_error_string=f'sequence of {n} moves',
+                context_error_code=response.error_code.val,
+            )
         self._planning_result = (
             self._success,
             planned_trajectory,
             response.planning_time,
-            response.error_code,
+            error_details,
         )
         self._set_planning_active(False)
 

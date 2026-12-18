@@ -8,6 +8,10 @@ import pathpilot.robot.preview
 PathPilotPanel {
   id: root
 
+  PreviewNotice {
+    id: previewNotice
+  }
+
   ColumnLayout {
     anchors.fill: parent
     anchors.margins: Sizes.doubleSpacing
@@ -15,6 +19,15 @@ PathPilotPanel {
 
     PathPilotLabel {
       text: qsTr("Preview")
+    }
+
+    PathPilotLabel {
+      Layout.fillWidth: true
+      visible: previewNotice.message !== ""
+      text: previewNotice.message
+      color: Colors.yellow1
+      horizontalAlignment: Text.AlignLeft
+      wrapMode: Text.WordWrap
     }
 
     Spacer {

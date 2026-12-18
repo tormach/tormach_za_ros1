@@ -13,7 +13,6 @@ class ProbeCycle(Move):
     def __init__(
         self,
         target: Union[Pose, Joints, str],
-        accel_scale: float = 0.5,
         accel: Optional[Union[float, Quantity]] = None,
         velocity_probe: float = 0.1,
         velocity_retract: float = 0.1,
@@ -21,6 +20,7 @@ class ProbeCycle(Move):
         check_retract_contact: bool = False,
         strict_limits: bool = False,
         # Deprecated arguments last
+        accel_scale: float = 0.5,
         a: float = None,
         v: float = None,
         v_retract: float = None,

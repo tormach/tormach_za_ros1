@@ -29,7 +29,7 @@ TextField {
   }
 
   onActiveFocusChanged: {
-    if (focus) {
+    if (activeFocus) {
       selectAll();
     } else {
       deselect();

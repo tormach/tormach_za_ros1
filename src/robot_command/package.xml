@@ -6,7 +6,7 @@
     Robot Command
   </description>
   <maintainer email="alexander@roessler.systems">Alexander Rössler</maintainer>
-  <license>TODO</license>
+  <license>BSD-3-Clause</license>
 
   <url>TODO</url>
   <author>Alexander Rössler</author>
@@ -24,16 +24,25 @@
   <depend>redis_store</depend>
   <depend>tf</depend>
   <depend>actionlib_msgs</depend>
+  <depend>cartesian_state_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>moveit_msgs</depend>
   <depend>robot_command_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>shape_msgs</depend>
   <depend>movej_ik_server_msgs</depend>
   <depend>movej_ik_server</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>unique_id</depend>
   <depend>uuid_msgs</depend>
+  <depend>visualization_msgs</depend>
   <depend>tf2_geometry_msgs</depend>
   <depend>robot_frame</depend>
+  <!-- run_gcode planner (robot_command.gcode) -->
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-pykdl</exec_depend>
 
   <build_depend>python3-catkin-pkg</build_depend>
   <!-- the following four are actually doc_depends, but rosdep skips those -->
@@ -45,6 +54,7 @@
 
   <test_depend>rostest</test_depend>
   <test_depend>ros_pytest</test_depend>
+  <test_depend>joint_trajectory_controller</test_depend>
   <test_depend>python-pytest-dependency-pip</test_depend>
 
   <export>

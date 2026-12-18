@@ -240,3 +240,23 @@ python3-requests:
   ubuntu:
     pip:
       packages: [requests==2.26.0]
+# Removed, probably erroneously, from rosdistro 2026-07-17
+# https://github.com/ros/rosdistro/commit/23b1d378
+python-pytest-dependency-pip:
+  debian:
+    pip:
+      packages: [pytest-dependency]
+  fedora:
+    pip:
+      packages: [pytest-dependency]
+  ubuntu:
+    pip:
+      packages: [pytest-dependency]
+# Removed from rosdistro after release 3.2.9; robot_ui needs it
+python-inotify-simple-pip:
+  debian:
+    pip:
+      packages: [inotify_simple==2.0.1]
+  ubuntu:
+    pip:
+      packages: [inotify_simple==2.0.1]

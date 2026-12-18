@@ -74,3 +74,7 @@ ProgramTree = namedtuple('ProgramTree', 'tree path')
 ProgramInterrupt = namedtuple('ProgramInterrupt', 'source_id number value')
 FSMState = namedtuple('FSMState', 'event source destination')
 InterpreterReloadRequired = namedtuple('InterpreterReloadRequired', 'required')
+# sent by the program process just before an exception ends it
+ProgramProcessCrash = namedtuple('ProgramProcessCrash', 'reason')
+# reported when the program process has ended without being stopped
+ProgramProcessDied = namedtuple('ProgramProcessDied', 'exitcode reason')

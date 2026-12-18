@@ -45,13 +45,10 @@ class LidarServiceHandler:
         self.find_highest_cloud_point_service = '/find_highest_cloud_point'
         self.find_closest_rectangle_service = '/find_closest_rectangle'
 
-        rospy.wait_for_service(self.process_pointclouds_service)
-        rospy.wait_for_service(self.find_line_service)
-        rospy.wait_for_service(self.refine_length_displacement_service)
-        rospy.wait_for_service(self.purge_lidar_data_service)
-        rospy.wait_for_service(self.find_highest_cloud_point_service)
-        rospy.wait_for_service(self.find_closest_rectangle_service)
-
+        # No wait_for_service here: it blocks every interpreter forever if the
+        # LiDAR node is down (ROB-1045). Proxies look the service up on each
+        # call and raise rospy.ServiceException while it is missing, which
+        # the callers handle.
         self.process_pointclouds = rospy.ServiceProxy(
             self.process_pointclouds_service, ProcessLidarData
         )

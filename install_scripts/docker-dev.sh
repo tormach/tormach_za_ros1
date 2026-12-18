@@ -466,7 +466,7 @@ fi
 if ${LAUNCHER}; then
     log "Running PathPilot launcher"
     CONTAINER_NAME=${NAME}-launch
-    DOCKER_RUN_OPTS+=(-e LAUNCHER=1)
+    DOCKER_RUN_OPTS+=(-e LAUNCHER=1 -e DOCKER_REGISTRY=docker.pathpilot.com)
 else
     CONTAINER_NAME=${NAME}
 fi

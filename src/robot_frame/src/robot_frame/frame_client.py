@@ -114,6 +114,7 @@ class FrameClient:
         if not temporary:
             key = f'{self._namespace}/{name}'
             self._config.set_param(key, {'pose': pose, 'data': data})
+            self._refresh_after_write()
         else:
             key = f'{self._namespace}_tmp/{name}'
             rospy.set_param(key, pose)
@@ -122,6 +123,7 @@ class FrameClient:
         if not temporary:
             key = f'{self._namespace}/{name}'
             self._config.delete_param(key)
+            self._refresh_after_write()
         else:
             key = f'{self._namespace}_tmp/{name}'
             rospy.delete_param(key)
@@ -140,9 +142,19 @@ class FrameClient:
         except KeyError:
             pass
 
+    def _refresh_after_write(self):
+        """A subscribed client sees its own write at once: the update notice from the config
+        server arrives later on another thread, and a program that sets a frame and then uses it
+        must not find it missing."""
+        if self._subscribed:
+            self._update_frames()
+
     def _update_frames(self):
         data = self._config.get_param(self._namespace)
-        self._load_frame_data(self._frames, data)
+        frames = {}
+        self._load_frame_data(frames, data)
+        # replace, not refill: a reader on another thread never sees a half-loaded dict
+        self._frames = frames
 
     def _load_frame_data(self, frames, data):
         frames.clear()

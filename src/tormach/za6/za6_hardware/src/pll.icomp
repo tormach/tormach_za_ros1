@@ -1,5 +1,5 @@
 component pll "pll/observer based veloctiy and acceleration estimation";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin in float pos_in=0 "position input";
 pin in float vel_in=0 "velocity input";

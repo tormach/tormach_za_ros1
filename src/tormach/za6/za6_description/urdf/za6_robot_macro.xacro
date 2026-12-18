@@ -124,7 +124,7 @@
       <axis xyz="0 0 1"/>
       <parent link="${prefix}base_link"/>
       <child link="${prefix}link_1"/>
-      <limit effort="1000.0" lower="-2.96" upper="2.96" velocity="2.0"/>
+      <limit effort="1000.0" lower="-2.96" upper="2.96" velocity="1.8"/>
     </joint>
 
     <joint name="${prefix}joint_2" type="revolute">
@@ -132,7 +132,7 @@
       <axis xyz="0 1 0"/>
       <parent link="${prefix}link_1"/>
       <child link="${prefix}link_2"/>
-      <limit effort="1000.0" lower="-1.74" upper="2.35" velocity="3.1"/>
+      <limit effort="1000.0" lower="-1.74" upper="2.35" velocity="2.8"/>
     </joint>
 
     <xacro:arg name="mastering" default="false"/>
@@ -145,7 +145,7 @@
       <axis xyz="0 1 0"/>
       <parent link="${prefix}link_2"/>
       <child link="${prefix}link_3"/>
-      <limit effort="1000.0" lower="${j3_lower_limit}" upper="1.15" velocity="3.9"/>
+      <limit effort="1000.0" lower="${j3_lower_limit}" upper="1.15" velocity="3.5"/>
     </joint>
 
     <joint name="${prefix}joint_4" type="revolute">
@@ -153,7 +153,7 @@
       <axis xyz="1 0 0"/>
       <parent link="${prefix}link_3"/>
       <child link="${prefix}link_4"/>
-      <limit effort="1000.0" lower="-3.1415" upper="3.1415" velocity="3.0"/>
+      <limit effort="1000.0" lower="-3.1415" upper="3.1415" velocity="4.0"/>
     </joint>
 
     <joint name="${prefix}joint_5" type="revolute">
@@ -161,7 +161,7 @@
       <axis xyz="0 1 0"/>
       <parent link="${prefix}link_4"/>
       <child link="${prefix}link_5"/>
-      <limit effort="1000.0" lower="-2.49" upper="2.49" velocity="3.8"/>
+      <limit effort="1000.0" lower="-2.49" upper="2.49" velocity="5.2"/>
     </joint>
 
     <joint name="${prefix}joint_6" type="revolute">
@@ -169,7 +169,7 @@
       <axis xyz="1 0 0"/>
       <parent link="${prefix}link_5"/>
       <child link="${prefix}link_6"/>
-      <limit effort="1000.0" lower="${-j6_limit}" upper="${j6_limit}" velocity="6.2"/>
+      <limit effort="1000.0" lower="${-j6_limit}" upper="${j6_limit}" velocity="8.4"/>
     </joint>
 
 

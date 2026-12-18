@@ -9,6 +9,7 @@ from .params import EtherCATDriveRedisGUIDParams, EtherCATROSParams
 from .pins import HALPins
 
 from hal_402_device_mgr.hal_402_drive import Drive402
+from hal_402_device_mgr.operator_messages import OperatorMessages
 
 
 class Hal402Timeout(RuntimeError):
@@ -75,6 +76,7 @@ class Hal402Mgr(FysomGlobalMixin):
 
     def create_drives(self):
         self.drives = []
+        self.operator = OperatorMessages(self.drives)
         drive_config = rospy.get_param(f'{self.ros_param_base}/drives', None)
         if drive_config is None:
             rospy.logerr(f"No drive config in {self.ros_param_base}/drives")
@@ -103,6 +105,7 @@ class Hal402Mgr(FysomGlobalMixin):
             drives[drive_obj.slave_number] = drive_obj
             rospy.loginfo(f"Initialized drive instance {drive_obj.drive_name}")
         self.drives = [drives[i] for i in sorted(drives.keys())]
+        self.operator = OperatorMessages(self.drives)
 
     ####################################################
     # Drive state FSM
@@ -187,7 +190,9 @@ class Hal402Mgr(FysomGlobalMixin):
     #
     def on_before_fault_command(self, e):
         if self.fsm_check_command(e):
-            rospy.logerr('Entering fault state')
+            # Not for the operator:  this also happens at every start and
+            # on every E-stop; see operator_messages.py
+            rospy.loginfo('Entering fault state')
             return True
         else:
             return False
@@ -237,6 +242,7 @@ class Hal402Mgr(FysomGlobalMixin):
 
     def on_enter_start_complete(self, e):
         self.fsm_finalize_command(e)
+        self.operator.enabled()
 
     #
     # Stop command
@@ -376,6 +382,10 @@ class Hal402Mgr(FysomGlobalMixin):
         ) and cmd_name != 'init':
             # Don't preempt init (fault)
             rospy.loginfo(f"Ignoring {cmd_name} command in init state {e.src}")
+            # A command written to the state-cmd pin is not carried out;
+            # put the pin back to INIT so it doesn't show the command as
+            # in effect while the drives are still initializing
+            self.pins.state_cmd.set(self.Command.INIT)
             return False
         elif e.src != f'{cmd_name}_command' and e.src.startswith(cmd_name):
             # Already running
@@ -443,7 +453,12 @@ class Hal402Mgr(FysomGlobalMixin):
                 rospy.loginfo(f"ROSInterruptException: {e}")
                 break
             except Hal402Timeout as e:
-                rospy.logerr(e)
+                if self.operator.power_lost():
+                    # Expected while the drives have no power; the
+                    # operator already has a message
+                    rospy.loginfo(e)
+                else:
+                    rospy.logerr(e)
             except Exception:
                 # Ignore other exceptions & enter fault mode in
                 # hopes we can recover
@@ -491,6 +506,7 @@ class Hal402Mgr(FysomGlobalMixin):
         # Read all input pins and update state machine
         self.pins.read_all()
         self.read_drives_state()
+        self.operator.update()
 
         # Check for incoming command on state-cmd pin
         if self.pins.state_cmd.changed:
@@ -498,6 +514,18 @@ class Hal402Mgr(FysomGlobalMixin):
             cmd = self.cmd_int_to_name_map[self.pins.state_cmd.get()]
             msg = 'state-cmd pin changed'
         else:
+            cmd = None
+
+        if (
+            cmd == 'start'
+            and not self.state.startswith('init')
+            and not self.drives_ready_to_enable()
+        ):
+            # Reset with the E-stop pressed or the drives off:  tell the
+            # operator now instead of timing out, and show the command
+            # that is in effect on the state-cmd pin again
+            self.operator.reset_blocked()
+            self.pins.state_cmd.set(self.cmd_name_to_int_map[self.command])
             cmd = None
 
         # Special cases where 'fault' overrides current command:
@@ -684,6 +712,10 @@ class Hal402Mgr(FysomGlobalMixin):
     def all_drives_operational(self):
         # Check if all drives are operational (no drives not operational!)
         return len(self.drives_operational(negate=True)) == 0
+
+    def drives_ready_to_enable(self):
+        # All drives on the bus with motor power
+        return all(d.operational and d.voltage_enabled for d in self.drives)
 
     def all_drives_voltage_enabled(self, negate=False):
         status = not negate

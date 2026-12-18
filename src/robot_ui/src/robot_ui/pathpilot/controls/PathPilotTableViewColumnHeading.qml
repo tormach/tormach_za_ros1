@@ -100,6 +100,7 @@ Rectangle {
 
   DragHandler {
     id: dragHandler
+    enabled: false
     yAxis.enabled: false
     onActiveChanged: if (!active)
       root.dropped(centroid.scenePosition.x)

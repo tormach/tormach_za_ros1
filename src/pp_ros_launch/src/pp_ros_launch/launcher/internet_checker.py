@@ -3,9 +3,8 @@ import asyncio
 import logging
 
 pertinent_addresses = [
-    'https://tormach.com',
-    'http://docker.pathpilot.com',
-    'https://docker.com',
+    'https://torma.ch',
+    'https://docker.pathpilot.com',
     'https://hub.pathpilot.com',
 ]
 
@@ -19,8 +18,9 @@ async def check_connection(timeout: int = 5) -> bool:
 
     async def _check(address: str):
         try:
-            async with session.get(address) as response:
-                await response.text()
+            async with session.head(address) as response:
+                if response.status >= 500:
+                    raise Exception()
         except Exception as e:
             e.check_connection_address = address
             raise e

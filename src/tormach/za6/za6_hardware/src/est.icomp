@@ -1,5 +1,5 @@
 component est "system identification";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin in float vel_fb=0 "velocity feedback";
 pin in float acc_fb=0 "velocity feedback";

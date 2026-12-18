@@ -107,7 +107,12 @@ WindowController {
   }
 
   Component.onCompleted: {
+    rvizConfigUpdater.ensurePreviewDisplays(root.rvizConfig, Config.data.preview.rvizConfig);
     d.fullyLoaded = true;
+  }
+
+  readonly property RvizConfig _rvizConfigUpdater: RvizConfig {
+    id: rvizConfigUpdater
   }
 
   readonly property GlobalPositionObject globalPositionObject: GlobalPositionObject {
@@ -129,7 +134,12 @@ WindowController {
   readonly property SystemProcess _rvizProcess: SystemProcess {
     id: rvizProcess
     active: d.activeDelayed
-    command: "rosrun rviz rviz -s \"\" -d " + root.rvizConfig + " -e __name:=rviz"
+    // QT_XCB_NO_XI2: take wheel steps from core button events. With XI2, Qt 5
+    // computes each wheel step from the mouse's running scroll total; after
+    // switching UI screens the embedded RViz misses that total's changes, so
+    // its first wheel step counts all scrolling done elsewhere (a large zoom
+    // jump). QT_XCB_NO_XI2_MOUSE alone does not change the wheel handling.
+    command: "env QT_XCB_NO_XI2=1 rosrun rviz rviz -s \"\" -d " + root.rvizConfig + " -e __name:=rviz"
   }
 
   readonly property RvizTools tools: RvizTools {

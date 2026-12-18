@@ -5,6 +5,7 @@ project(robot_command)
 find_package(
   catkin REQUIRED
   COMPONENTS actionlib_msgs
+             cartesian_state_msgs
              geometry_msgs
              moveit_commander
              moveit_msgs
@@ -13,9 +14,13 @@ find_package(
              robot_frame
              ros_machinetalk
              rospy
+             sensor_msgs
+             shape_msgs
              std_msgs
+             std_srvs
              tf
-             tf2_geometry_msgs)
+             tf2_geometry_msgs
+             visualization_msgs)
 
 find_package(
   Python3
@@ -33,12 +38,17 @@ catkin_python_setup()
 catkin_package(
   CATKIN_DEPENDS
   actionlib_msgs
+  cartesian_state_msgs
   geometry_msgs
   moveit_msgs
   ${PROJECT_NAME}_msgs
+  sensor_msgs
+  shape_msgs
   std_msgs
+  std_srvs
   tf
   tf2_geometry_msgs
+  visualization_msgs
   uuid_msgs)
 
 set(GENERATED_PYI_FILES
@@ -68,8 +78,10 @@ add_custom_target(
 
 # Mark executable scripts (Python etc.) for installation
 # in contrast to setup.py, you can choose the destination
-install(PROGRAMS scripts/interpreter_node scripts/worker_node
-        DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(
+  PROGRAMS scripts/interpreter_node scripts/worker_node
+           scripts/toolpath_preview_node
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
 # Install other files
 install(DIRECTORY launch DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
@@ -99,4 +111,5 @@ if(CATKIN_ENABLE_TESTING)
   find_package(rostest REQUIRED)
   find_package(ros_pytest REQUIRED)
   add_rostest(tests/lib_test.launch)
+  add_rostest(tests/toolpath_test.launch)
 endif()

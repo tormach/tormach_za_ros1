@@ -37,6 +37,7 @@ _interpreter = CommandInterpreter()
 rpl_program_start = _interpreter.rpl_program_start
 rpl_main_program_start = _interpreter.rpl_main_program_start
 rpl_main_program_end = _interpreter.rpl_main_program_end
+rpl_program_call_end = _interpreter.rpl_program_call_end
 print = rospy.loginfo
 
 

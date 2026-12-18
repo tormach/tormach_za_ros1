@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 import shlex
-from psutil import Popen
+import threading
+import time
+
+from psutil import Popen, NoSuchProcess
 
 import rospy
 
@@ -18,6 +21,8 @@ class InterpreterNode:
     WORKER_UNLOAD_PROGRAM_SERVICE = '/robot_command/worker/unload_program'
     CHECK_RELOAD_REQUIRED_SERVICE = '/robot_command/check_reload_required'
     DEFAULT_WAIT_TIMEOUT_S = 10.0
+    WORKER_CHECK_INTERVAL_S = 0.5
+    MIN_WORKER_RESTART_INTERVAL_S = 5.0
 
     def __init__(self):
         rospy.init_node(self.NODE_NAME)
@@ -29,6 +34,9 @@ class InterpreterNode:
         self._worker_load_program_srv = None
         self._worker_unload_program_srv = None
         self._worker_check_reload_required_srv = None
+        self._worker_lock = threading.RLock()
+        self._worker_check_timer = None
+        self._last_worker_restart = 0.0
 
     def start(self):
         self._reload_interpreter_srv = rospy.Service(
@@ -48,12 +56,17 @@ class InterpreterNode:
         )
 
         self._start_worker_process()
+        self._worker_check_timer = rospy.Timer(
+            rospy.Duration(self.WORKER_CHECK_INTERVAL_S),
+            self._check_worker_process,
+        )
 
     @staticmethod
     def spin():
         rospy.spin()
 
     def stop(self):
+        self._worker_check_timer.shutdown()
         self._stop_worker_process()
         self._reload_interpreter_srv.shutdown()
         self._load_program_srv.shutdown()
@@ -88,22 +101,60 @@ class InterpreterNode:
         self._worker_load_program_srv = None
         self._worker_unload_program_srv = None
         self._worker_check_reload_required_srv = None
-        self._worker_process.terminate()
+        try:
+            self._worker_process.terminate()
+        except NoSuchProcess:
+            pass  # already ended
         self._worker_process = None
+
+    def _check_worker_process(self, _event):
+        """Restarts the worker when it has ended on its own, for example
+        after its program process died, and loads the program again."""
+        with self._worker_lock:
+            if rospy.is_shutdown() or self._worker_process is None:
+                return
+            exitcode = self._worker_process.poll()
+            if exitcode is None:
+                return
+            if (
+                time.monotonic() - self._last_worker_restart
+                < self.MIN_WORKER_RESTART_INTERVAL_S
+            ):
+                return  # don't restart a worker that keeps failing in a tight loop
+            self._last_worker_restart = time.monotonic()
+            rospy.logwarn(
+                f"Interpreter worker ended (exit code {exitcode}), restarting it"
+            )
+            try:
+                self._stop_worker_process()
+                self._start_worker_process()
+                if self._current_program_path:
+                    self._worker_load_program_srv(
+                        srv.LoadProgramRequest(path=self._current_program_path)
+                    )
+            except (rospy.ROSException, rospy.ServiceException) as e:
+                rospy.logerr(f"Failed to restart the interpreter worker: {e}")
 
     def _load_program(self, req: srv.LoadProgramRequest):
         rospy.loginfo("Loading program")
-        self._worker_load_program_srv(req)
-        self._current_program_path = req.path
-        return srv.LoadProgramResponse(success=True)
+        with self._worker_lock:
+            res = self._worker_load_program_srv(req)
+            self._current_program_path = req.path
+        # the worker's answer: False for a syntax or file error
+        return srv.LoadProgramResponse(success=res.success)
 
     def _unload_program(self, req: srv.UnloadProgramRequest):
         rospy.loginfo("Unloading program")
-        self._worker_unload_program_srv(req)
-        self._current_program_path = ""
+        with self._worker_lock:
+            self._worker_unload_program_srv(req)
+            self._current_program_path = ""
         return srv.UnloadProgramResponse(success=True)
 
     def _reload_interpreter(self, req: srv.ReloadInterpreterRequest):
+        with self._worker_lock:
+            return self._reload_interpreter_locked(req)
+
+    def _reload_interpreter_locked(self, req: srv.ReloadInterpreterRequest):
         if req.only_if_required:
             res = self._worker_check_reload_required_srv()
             if not res.success:

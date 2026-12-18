@@ -16,6 +16,10 @@ class HALPlumber(HALPlumberBase):
     mode_name = "Invalid"
     joint_plumber_class = None
 
+    # Thread position of the drive command write; the multilatency
+    # write-start/write-end probes bracket it
+    drive_write_prio = HALPlumberBase.Prio.DRIVE_WRITE_CMD
+
     def __init__(
         self,
         cgname,
@@ -26,9 +30,11 @@ class HALPlumber(HALPlumberBase):
         create_hal_hw_interface=False,
         create_sampler=False,
         unsafe_velocity_limit=0.1,
+        thread_cpu=None,
     ):
         super().__init__(thread_name, thread_period, prefix)
         self.cgname = cgname
+        self.thread_cpu = thread_cpu
         self.joint_config = joint_config
         self.create_hal_hw_interface = create_hal_hw_interface
         self.create_sampler = create_sampler
@@ -247,10 +253,10 @@ class HALPlumber(HALPlumberBase):
         )
         self.func_config(f"{multilatency.name}.read-end", pr.DRIVE_READ_FB + 1)
         self.func_config(
-            f"{multilatency.name}.write-start", pr.DRIVE_WRITE_CMD - 1
+            f"{multilatency.name}.write-start", self.drive_write_prio - 1
         )
         self.func_config(
-            f"{multilatency.name}.write-end", pr.DRIVE_WRITE_CMD + 20
+            f"{multilatency.name}.write-end", self.drive_write_prio + 20
         )
         self.func_config(f"{multilatency.name}.cycle-end", pr.LIST_TAIL)
 
@@ -299,10 +305,12 @@ class HALPlumber(HALPlumberBase):
         )
 
     def instantiate_threads(self):
-        # Init HAL thread, maybe setting cgroup
+        # Init HAL thread, maybe setting cgroup and CPU
         kwargs = {}
         if self.cgname is not None:
             kwargs["cgname"] = self.cgname
+        if self.thread_cpu is not None:
+            kwargs["cpu"] = self.thread_cpu
         rtapi.newthread(self.thread_name, self.thread_period, fp=True, **kwargs)
         # Add functions to thread in correct order
         for joint in self.joints:

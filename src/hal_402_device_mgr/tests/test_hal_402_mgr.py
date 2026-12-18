@@ -1,6 +1,6 @@
 import pytest
 import yaml
-from hal_402_device_mgr.hal_402_mgr import Hal402Mgr
+from hal_402_device_mgr.hal_402_mgr import Hal402Mgr, Hal402Timeout
 from unittest.mock import MagicMock, patch
 
 
@@ -9,6 +9,7 @@ class TestHal402MgrBase:
     patch_mock_rospy = (
         'hal_402_device_mgr.hal_402_mgr.rospy',
         'hal_402_device_mgr.hal_402_drive.rospy',
+        'hal_402_device_mgr.operator_messages.rospy',
         'hal_402_device_mgr.state_machine_402.rospy',
         'hal_402_device_mgr.params.params_rospy.rospy',
         'hal_402_device_mgr.params.params_base.rospy',
@@ -455,6 +456,50 @@ class TestHal402MgrIS620(TestHal402MgrBase):
     def test_on_enter_start_complete(self, on_enter_complete_helper):
         on_enter_complete_helper('start')
 
+    def test_start_command_ignored_during_init(self, obj, e):
+        # A start written to the state-cmd pin during init is refused and
+        # the pin is put back to INIT
+        for src in ('init_command', 'init_1', 'init_2'):
+            e.configure_mock(src=src, dst='start_1')
+            obj.pins.state_cmd.set(obj.Command.START)
+            assert not obj.on_before_start_command(e)
+            assert obj.pins.state_cmd.get() == obj.Command.INIT
+
+    def set_drive_status_words(self, obj, status_word):
+        for drive in obj.drives:
+            pin = drive.pins.pin_dict['status-word']
+            self.comp.set_pin_val(pin.name, status_word)
+
+    def test_reset_blocked_without_motor_power(self, obj, mocker):
+        # Reset with the E-stop pressed:  the operator is told at once,
+        # no start is attempted and state-cmd shows the command in effect
+        obj.state, obj.command = 'fault_complete', 'fault'
+        blocked = mocker.patch.object(obj.operator, 'reset_blocked')
+        trigger = mocker.patch.object(obj, 'trigger')
+        self.set_drive_status_words(obj, 0x0240)  # no motor power
+        self.comp.set_pin_val(obj.pins.state_cmd.name, obj.Command.START)
+        obj.update()
+        blocked.assert_called_once()
+        assert obj.pins.state_cmd.get() == obj.Command.FAULT
+        for call in trigger.call_args_list:
+            assert call.args[0] != 'start_command'
+
+    def test_reset_with_motor_power(self, obj, mocker):
+        obj.state, obj.command = 'fault_complete', 'fault'
+        blocked = mocker.patch.object(obj.operator, 'reset_blocked')
+        trigger = mocker.patch.object(obj, 'trigger')
+        self.set_drive_status_words(obj, 0x0250)  # motor power on
+        self.comp.set_pin_val(obj.pins.state_cmd.name, obj.Command.START)
+        obj.update()
+        blocked.assert_not_called()
+        assert trigger.call_args_list[0].args[0] == 'start_command'
+
+    def test_enabled_message(self, obj, e, mocker):
+        enabled = mocker.patch.object(obj.operator, 'enabled')
+        e.configure_mock(dst='start_complete')
+        obj.on_enter_start_complete(e)
+        enabled.assert_called_once()
+
     #
     # Stop command
     #
@@ -545,6 +590,21 @@ class TestHal402MgrIS620(TestHal402MgrBase):
             obj.run()
         assert len(mock_update.mock_calls) == 2
         obj.rate.sleep.assert_called()
+
+    def test_run_timeout_while_power_lost(self, obj, mocker):
+        # A drive-state timeout while the drives have no power goes to
+        # the log only; the operator already has a power-loss message
+        obj.update = mocker.MagicMock(side_effect=Hal402Timeout('timeout'))
+        mocker.patch.object(obj.operator, 'power_lost', return_value=True)
+        self.mock_rospy.is_shutdown_behavior = 'shutdown'
+        self.mock_rospy.logerr.reset_mock()
+        obj.run()
+        self.mock_rospy.logerr.assert_not_called()
+        self.mock_rospy.reset()
+
+        obj.operator.power_lost.return_value = False
+        obj.run()
+        self.mock_rospy.logerr.assert_called()
 
 
 class TestHal402MgrSV660(TestHal402MgrIS620):

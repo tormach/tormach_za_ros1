@@ -36,6 +36,8 @@ apt-get install -y \
 
 # Debian `ros-catkin-lint` package is broken; install via pip
 # https://bugs.launchpad.net/ubuntu/+source/ros-catkin-lint/+bug/1892529
+apt-get install -y \
+    python3-lxml
 pip3 install \
     catkin-lint
 

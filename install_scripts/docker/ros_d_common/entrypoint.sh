@@ -12,7 +12,7 @@
 # Copyright (C) 2018-       Alexander Rössler  <alex AT machinekoder DOT com>
 # Copyright (C) 2021-       Jakub Fišer  <jakub DOT fiser AT eryaf DOT com>
 #
-# Tormach internal license
+# License: BSD-3-Clause
 #
 ######################################################################
 
@@ -373,6 +373,99 @@ propagate_ethercat_device() {
     return ${retval}
 }
 
+sync_ethercat_modules() {
+    # Load this image's IgH EtherCAT master kernel modules (prebuilt for
+    # the controller kernel) so they match the image's libethercat/lcec.
+    # ec_module_sync.sh restores the host's own master if anything fails;
+    # a reboot always returns to it.  A failure stops the start only in
+    # EtherCAT hardware mode.
+    local logf="$HOME/.pathpilot/logs/ec_module_sync.log"
+    local rc
+
+    if [[ ! -x /usr/local/sbin/ec_module_helper.sh ]]; then
+        log_info "EtherCAT: this image ships no master modules;" \
+            "using the host's EtherCAT master"
+        return 0
+    fi
+    if ! grep -q '^ec_master ' /proc/modules; then
+        log_warning "EtherCAT: no ec_master module loaded on the host;" \
+            "skipping the EtherCAT module sync"
+        return 0
+    fi
+    log_info "EtherCAT: syncing the master kernel modules with this image"
+    {
+        echo "=== $(date -Is) $(hostname)"
+        /usr/local/sbin/ec_module_helper.sh sync
+        rc=$?
+        echo "=== rc $rc"
+        /usr/local/sbin/ec_module_helper.sh status
+        exit $rc
+    } 2>&1 | tee -a "$logf"
+    rc=${PIPESTATUS[0]}
+    chown --reference="${logf%/*}" "$logf" 2>/dev/null
+    if ((rc != 0)); then
+        log_error "EtherCAT module sync FAILED (rc $rc, see $logf);" \
+            "the robot software in this image cannot use the host's" \
+            "EtherCAT master.  Reboot the controller to reset it."
+        if [[ "${HARDWARE_MODE:-}" == "ethercat" ]]; then
+            ethercat_sync_failed_dialog "$(grep 'ec_module_sync: ERROR' "$logf" | tail -1 | sed 's/^ec_module_sync: ERROR: //')"
+            failure
+        fi
+    else
+        log_info "EtherCAT module sync OK"
+        EC_MODULES_SYNCED=1
+        /usr/local/sbin/ec_module_helper.sh watch ||
+            log_warning "EtherCAT: could not start the restore watcher"
+    fi
+    return 0
+}
+
+ethercat_sync_failed_dialog() {
+    # The robot cannot run on the host's EtherCAT master.  Tell the
+    # user in plain words and offer the one fix that always works: a restart.
+    local reason="$1" answer
+    answer=$(sudo -u "$USER" -E env DISPLAY="${DISPLAY:-:0}" QT_API= python3 - "$reason" <<'PYEOF' 2>/dev/null
+import sys
+from PyQt5.QtWidgets import QApplication, QMessageBox
+app = QApplication(sys.argv[:1])
+box = QMessageBox()
+box.setIcon(QMessageBox.Warning)
+box.setWindowTitle("PathPilot")
+box.setText("PathPilot could not load the EtherCAT driver this version needs, so the robot cannot start.")
+box.setInformativeText("Restart the computer and start PathPilot again. If this keeps happening, "
+                       "start the previous PathPilot version from the launcher.")
+box.setDetailedText(sys.argv[1])
+restart = box.addButton("Restart computer", QMessageBox.AcceptRole)
+box.addButton("Close", QMessageBox.RejectRole)
+box.setDefaultButton(restart)
+box.exec_()
+print("restart" if box.clickedButton() is restart else "close")
+PYEOF
+)
+    log_error "EtherCAT: user chose '${answer:-no answer}'"
+    if [[ "$answer" == "restart" ]]; then
+        log_warning "EtherCAT: restarting the computer"
+        dbus-send --system --print-reply --dest=org.freedesktop.login1 \
+            /org/freedesktop/login1 org.freedesktop.login1.Manager.Reboot boolean:false ||
+            log_error "EtherCAT: restart request failed"
+    fi
+}
+
+restore_ethercat_modules() {
+    # When the robot software exits, give the host back its own
+    # EtherCAT master, so the launcher (and older images) can use it again
+    # without a reboot.
+    [[ "${EC_MODULES_SYNCED:-0}" == "1" ]] || return 0
+    local logf="$HOME/.pathpilot/logs/ec_module_sync.log"
+    log_info "EtherCAT: restoring the host's master kernel modules"
+    {
+        echo "=== $(date -Is) $(hostname) restore at exit"
+        /usr/local/sbin/ec_module_helper.sh restore-if-needed
+        echo "=== rc $?"
+    } 2>&1 | tee -a "$logf"
+    return 0
+}
+
 create_rt_cgroup() {
     # Create the isolcpu cgroup for Machinekit-HAL realtime thread(or threads)
     # execution.
@@ -448,10 +541,16 @@ create_rt_cgroup() {
         return -1
     fi
 
-    cgset -r cpuset.cpus=${rt_cpus} ${RT_CGNAME}
+    # The HAL thread gets the FIRST RT CPU only, so on a hyperthreaded
+    # controller (e.g. RT_CPUS=3,7) it has its core to itself: its
+    # sibling (isolated, idle) must not run the dry-run thread or anything
+    # else that competes for the core.  za6_hardware puts the dry-run
+    # thread on a normal CPU.
+    local thread_cpu="${rt_cpus%%[,-]*}"
+    cgset -r cpuset.cpus=${thread_cpu} ${RT_CGNAME}
     retval="$?"
     if ((retval != 0)); then
-        log_error "Cpuset of cpus $rt_cpus for $RT_CGNAME failed!"
+        log_error "Cpuset of cpus $thread_cpu for $RT_CGNAME failed!"
         return ${retval}
     fi
 
@@ -461,9 +560,9 @@ create_rt_cgroup() {
         log_error "Reading of cpuset.cpus for $RT_CGNAME failed!"
         return ${retval}
     fi
-    if [[ "$output" != "$rt_cpus" ]]; then
+    if [[ "$output" != "$thread_cpu" ]]; then
         log_error "The cpuset.cpus for $RT_CGNAME could not be" \
-            "set to '$rt_cpus'!"
+            "set to '$thread_cpu'!"
         return -1
     fi
 
@@ -1250,6 +1349,9 @@ _main() {
         failure
     fi
 
+    # Load the IgH master modules that match this image
+    sync_ethercat_modules
+
     # Propagate the /dev/EtherCAT0 device if it exists
     propagate_ethercat_device
     retval="$?"
@@ -1306,6 +1408,7 @@ _main() {
 
     # The end of the line
     retval="$?"
+    restore_ethercat_modules
     if ((retval != 0)); then
         failure
     fi

@@ -27,6 +27,7 @@ class MoveL(AsyncCommand, MoveCommand):
         accel_scale: float = 0.5,
         duration: Optional[Union[float, Quantity]] = None,
         strict_limits: bool = False,
+        blend: Optional[Union[float, Quantity]] = None,
     ):
         """
         Moves the robot end effector in a straight line from the current position to
@@ -48,7 +49,16 @@ class MoveL(AsyncCommand, MoveCommand):
         :param duration: target move duration in seconds. If move duration based on
             other inputs is longer, the planned duration will be used.
         :param strict_limits: Enforces strict limits. Moves violating
-            the velocity and acceleration limits will error.
+            the velocity and acceleration limits will error. With the
+            tormach_planner: the move must hold its programmed speed (within
+            2 %) except where it speeds up from or slows down to a stop, also
+            through blends; a move slowed by the rotation limit, the joint
+            limits or a blend corner is an error instead of running slower,
+            also one that never reaches its speed because of them (a move
+            too short for its own acceleration alone is not an error; Pilz
+            checks the joint limits only; a move with duration= is not
+            checked). Without it, such a move with velocity= runs slower, with
+            a warning.
 
         :return: tuple of probe results:
             (probe contact type (0 = no contact, 1 = rising, 2 = falling),
@@ -56,6 +66,11 @@ class MoveL(AsyncCommand, MoveCommand):
             Joint positions at probe contact,
             End-effector position / orientation pose at probe contact)
 
+        :param blend: blend radius in program units at the END of this move: the robot rounds
+            the corner into the next move within this distance of the target instead of stopping
+            there (0 or not given: stop at the target). The next statement must be a move for the
+            corner to be blended; otherwise the robot stops and a warning names the line. Needs the
+            tormach_planner.
         :param v: move velocity scaling factor 0.0 - 1.0
 
             .. deprecated:: 3.1.1
@@ -101,9 +116,11 @@ class MoveL(AsyncCommand, MoveCommand):
         self._check_other_params(strict_limits)
         self.strict_limits = strict_limits
         self._probe_mode = probe
+        self.blend = self._check_blend(blend, self.duration, probe)
+        self.line = self._program_line()
 
     def is_similar(self, other):
-        return (
+        return self._joins_tormach_sequence(other) or (
             other.name in ('movec', 'movel')
             and other.accel_scale == self.accel_scale
             and other.velocity_scale == self.velocity_scale
@@ -126,21 +143,28 @@ class MoveL(AsyncCommand, MoveCommand):
         else:
             target = target.to_ros_units(self._config.angular_unit).to_list()
 
+        self._update_vel_accel(self.accel_scale, self.velocity_scale)
         if sequence is not None:
             sequence.append(
-                self._moveit.create_sequence_item(
+                self._sequence_entry(
+                    self._moveit.create_sequence_item(
+                        target,
+                        **self._moveit.LIN_MOVE_PLANNER,
+                        duration=self.duration,
+                    ),
+                    'line',
                     target,
-                    **self._moveit.LIN_MOVE_PLANNER,
                     duration=self.duration,
                 )
             )
         plan = None
 
-        self._update_vel_accel(self.accel_scale, self.velocity_scale)
         if sequence is not None:
             if last:
                 self._moveit.blend_radius = self._config.blend_radius
                 plan = self._plan_sequence(sequence)
+        elif self._use_tormach_planner():
+            plan = self._plan_tormach('line', target, duration=self.duration)
         else:
             plan = self._plan_and_wait(
                 target,

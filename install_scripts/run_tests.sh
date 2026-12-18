@@ -102,10 +102,11 @@ if ${CLEAN_GIT:-false}; then
     sudo git clean -Xdf
 fi
 
-if ${UPDATE_PRE_COMMIT:-false}; then
-    pre-commit autoupdate \
-        --repo https://github.com/pre-commit/pre-commit-hooks
-fi
+# disable update of pre-commit to ones that require Python 3.9 to run
+#if ${UPDATE_PRE_COMMIT:-false}; then
+#pre-commit autoupdate \
+#--repo https://github.com/pre-commit/pre-commit-hooks
+#fi
 
 if ${RUN_FORMATTERS:-false}; then
     # Run formatters
@@ -134,7 +135,7 @@ fi
 if ${UPDATE_ROSDEP:-false}; then
     # Update rosdep sources; this can avoid "unknown dependencies will
     # be ignored" message in CI during `catkin lint`
-    rosdep update
+    rosdep update --rosdistro=$ROS_DISTRO
 fi
 
 if ${RUN_LINT:-false}; then

@@ -60,6 +60,7 @@
 
   <include file="$(find robot_command)/launch/interpreter_node.launch">
     <arg name="interpreter" value="execution"/>
+    <arg name="toolpath_preview" value="$(eval not arg('headless'))"/>
   </include>
 
   <include file="$(find robot_ui)/launch/robot_ui.launch" unless="$(arg headless)">

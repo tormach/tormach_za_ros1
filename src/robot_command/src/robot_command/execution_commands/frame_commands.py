@@ -35,7 +35,7 @@ class SetFrameCommand(Command):
         position = self._get_pose(position, message='position')
         orientation = self._get_pose(orientation, message='orientation')
         if pose:
-            self.pose = pose.copy()
+            pose = pose.copy()
         if position is not None:
             pose = Pose() if pose is None else pose
             pose.x = position.x
@@ -76,6 +76,22 @@ class SetFrameCommand(Command):
 
     def __str__(self):
         return f'{self.name}: {self.frame_name} {self.pose}'
+
+
+class ListFrameCommand(Command):
+    name = 'list_frames'
+    FRAME_INTERFACE = UserFrameInterfaceSingleton
+
+    def __init__(self):
+        super().__init__()
+        self._frame = self.FRAME_INTERFACE()
+
+    def execute(self) -> list:
+        rospy.logdebug(f'executing {self.name}')
+        return list(self._frame.frames.keys())
+
+    def __str__(self):
+        return self.name
 
 
 class GetFrameCommand(Command):

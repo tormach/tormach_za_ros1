@@ -81,3 +81,16 @@ class Units(QObject):
             return [ureg.Quantity(v, from_).to(to).magnitude for v in value]
         else:
             return ureg.Quantity(value, from_).to(to).magnitude
+
+    @staticmethod
+    def short_name(name):
+        """
+        Returns the short name of a unit, as set_units() reports it and the UI
+        config uses as keys, e.g. 'in' for 'inch'. Unknown names are returned as is.
+        """
+        if not name:
+            return name
+        try:
+            return f'{ureg.Unit(name):~}'
+        except Exception:  # anything pint can't parse
+            return name

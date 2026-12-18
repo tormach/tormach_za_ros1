@@ -1,5 +1,5 @@
 component latency "system identification";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin in s32 curr_period "current thread period";
 pin out float curr_periodf=0.001 "current thread period";

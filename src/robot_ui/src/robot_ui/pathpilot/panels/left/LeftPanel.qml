@@ -226,4 +226,75 @@ PathPilotPanel {
       Layout.fillWidth: true
     }
   }
+
+  // Shown while a Reset waits for the drives to finish initializing
+  Connections {
+    target: Handlers.state.driveStart
+
+    function onPendingChanged() {
+      if (Handlers.state.driveStart.pending) {
+        drivesInitPopup.open();
+      } else {
+        drivesInitPopup.close();
+      }
+    }
+
+    function onInitFailedChanged() {
+      if (Handlers.state.driveStart.initFailed) {
+        drivesInitFailedPopup.open();
+      }
+    }
+  }
+
+  PathPilotPopup {
+    id: drivesInitPopup
+    closePolicy: Popup.NoAutoClose
+
+    RowLayout {
+      Icon {
+        icon: Icons.popup.notification
+      }
+
+      PathPilotLabel {
+        text: qsTr("Configuring robot drives... the robot will enable automatically when ready.")
+        Layout.maximumWidth: 600
+        wrapMode: Text.WordWrap
+        font.family: Fonts.font2
+        font.pixelSize: Fonts.filePanel.size1
+        font.bold: true
+      }
+    }
+  }
+
+  PathPilotPopup {
+    id: drivesInitFailedPopup
+    closePolicy: Popup.NoAutoClose
+
+    onClosed: Handlers.state.driveStart.initFailed = false
+
+    RowLayout {
+      Icon {
+        icon: Icons.popup.error
+      }
+
+      PathPilotLabel {
+        text: qsTr("Robot could not be enabled. Turn the control cabinet off and on, then press Reset. If it happens again, contact Tormach support.")
+        Layout.maximumWidth: 600
+        wrapMode: Text.WordWrap
+        font.family: Fonts.font2
+        font.pixelSize: Fonts.filePanel.size1
+        font.bold: true
+      }
+    }
+
+    RowLayout {
+      HorizontalFiller {
+      }
+
+      PathPilotIconButton {
+        text: qsTr("OK")
+        onClicked: drivesInitFailedPopup.close()
+      }
+    }
+  }
 }

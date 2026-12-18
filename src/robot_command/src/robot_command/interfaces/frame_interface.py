@@ -90,6 +90,18 @@ class FrameInterface:
     def tf_buffer(self):
         return self._tf_buffer
 
+    def on_change(self, callback):
+        self._client.active_frame_changed.append(callback)
+        self._client.active_frame_frame_changed.append(callback)
+        self._client.frames_changed.append(callback)
+
+    def wait_for_active_transform(self):
+        name = self.active_frame
+        pose = self.get_frame(name) if name else None
+        return pose is None or self._wait_for_transform_published(
+            name, pose.to_ros_pose()
+        )
+
     def shutdown(self):
         if self._tf_listener:
             self._tf_listener.unregister()

@@ -95,6 +95,9 @@ QtObject {
     readonly property int homeCmdInt: 3
     readonly property int faultCmdInt: 4
 
+    // The drive manager reports INIT until the drives are online and
+    // their parameters are written; it ignores commands until then
+    readonly property bool initInEffect: cmdPin.value == initCmdInt && valid
     readonly property bool stopInEffect: cmdPin.value == stopCmdInt
     readonly property bool startInEffect: cmdPin.value == startCmdInt
     readonly property bool homeInEffect: cmdPin.value == homeCmdInt
@@ -119,11 +122,44 @@ QtObject {
   }
 
   readonly property QtObject driveStart: QtObject {
+    id: driveStart
     readonly property bool inEffect: driveControl.startInEffect && driveControl.valid
     readonly property bool canEffect: !inEffect
+    // A start requested while the drives initialize is held here and
+    // sent once the drive manager leaves INIT (same as PathPilot CNC)
+    property bool pending: false
+    property bool initFailed: false
+    readonly property int initTimeoutMs: 30000
 
     function effectCmd() {
+      if (driveControl.initInEffect) {
+        pending = true;
+        initFailed = false;
+        initTimer.restart();
+        return;
+      }
       driveControl.cmdPin.value = driveControl.startCmdInt;
+    }
+
+    readonly property Timer initTimer: Timer {
+      id: initTimer
+      interval: driveStart.initTimeoutMs
+      onTriggered: {
+        driveStart.pending = false;
+        driveStart.initFailed = true;
+        Logging.log(qsTr("Robot could not be enabled. Turn the control cabinet off and on, then press Reset. If it happens again, contact Tormach support."), LogLevel.Error);
+      }
+    }
+
+    readonly property Connections initWatcher: Connections {
+      target: root.driveControl
+      function onInitInEffectChanged() {
+        if (driveStart.pending && !root.driveControl.initInEffect && root.driveControl.valid) {
+          driveStart.pending = false;
+          initTimer.stop();
+          root.driveControl.cmdPin.value = root.driveControl.startCmdInt;
+        }
+      }
     }
   }
 

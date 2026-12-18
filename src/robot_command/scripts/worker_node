@@ -1,5 +1,7 @@
 #!/usr/bin/env python
 import os
+import signal
+import threading
 from enum import Enum
 
 import rospy
@@ -13,6 +15,7 @@ from robot_command.program_interpreter import (
     ProgramState,
     ProgramPosition,
     ProgramError,
+    ProgramProcessDied,
     MdiSyntaxError,
     ProgramSyntaxError,
     ProgramFileIOError,
@@ -49,6 +52,8 @@ class WorkerNode:
     CHECK_RELOAD_REQUIRED_SERVICE = '/robot_command/check_reload_required'
     PROGRAM_POSITION_QUEUE_SIZE = 10
     INTERPRETER_STATE_QUEUE_SIZE = 2
+    # time for the error message to reach /rosout before the node exits
+    EXIT_DELAY_S = 1.0
 
     def __init__(self):
         interpreter = rospy.get_param('/robot_command/interpreter', 'execution')
@@ -206,6 +211,8 @@ class WorkerNode:
             self._handle_program_error(data)
         elif isinstance(data, FSMState):
             self._handle_fsm_state(data)
+        elif isinstance(data, ProgramProcessDied):
+            self._handle_program_process_died(data)
         elif data is not None:
             rospy.logerr(f"Unhandled status update: {data}")
 
@@ -273,11 +280,31 @@ class WorkerNode:
             if filename == '_mdi_command_':
                 rospy.logerr(f"Error executing MDI command: {data.message}")
             else:
+                # the message says what failed (with the Python class name for Python errors)
                 rospy.logerr(
-                    f"Error executing program: "
-                    f"file \"{filename}\", line {self._last_pos.line_number}:\n"
-                    f"{data.type.__name__}: {data.message}"
+                    f"Program stopped at {filename} "
+                    f"line {self._last_pos.line_number}: {data.message}"
                 )
+
+    def _handle_program_process_died(self, data):
+        if rospy.is_shutdown():
+            return  # the process ended with the node
+        if data.exitcode is not None and data.exitcode < 0:
+            ended = f"killed by {signal.Signals(-data.exitcode).name}"
+        else:
+            ended = f"exit code {data.exitcode}"
+        reason = f"{data.reason} ({ended})" if data.reason else ended
+        rospy.logerr(
+            f"The program process stopped unexpectedly: {reason}. "
+            f"Restarting the interpreter."
+        )
+        # interpreter_node restarts this node, with a new program process,
+        # and loads the program again
+        threading.Timer(
+            self.EXIT_DELAY_S,
+            rospy.signal_shutdown,
+            args=('program process stopped',),
+        ).start()
 
     def _on_state_fb_received(self, data):
         new_state = SystemState(data.data)

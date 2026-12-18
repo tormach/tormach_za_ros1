@@ -62,6 +62,7 @@ cleanup_and_exit() {
     test -z "$2" || echo "$2" 1>&2
 
     # Clean up:
+    echo "Cleaning up before exiting code $1"
     # - Be sure detached container gets cleaned up
     docker logs $CONTAINER || true
     sleep 1 # Let stderr & stdout catch up in CI
@@ -89,9 +90,8 @@ done
 # Avoid this error
 # fatal: detected dubious ownership in repository at
 #     '/opt/buildagent/work/ba1ace9db7d41c40'
-test $CI_USER != root ||
-    docker exec "${DOCKER_EXEC_ARGS[@]}" $CONTAINER \
-        git config --global --add safe.directory $PWD
+docker exec -tu root -e HOME=/root $CONTAINER \
+    git config --global --add safe.directory $PWD
 
 # Start X server as root in container
 docker exec -d $CONTAINER \

@@ -41,6 +41,11 @@
         command="load"
         file="$(find za6_robot)/config/cartesian_limits.yaml"
         />
+    <!-- read only by tormach_planner (robot_command) -->
+    <rosparam
+        command="load"
+        file="$(find za6_robot)/config/tormach_planner_cartesian_limits.yaml"
+        />
   </group>
 
   <!-- Override IK settings defined in
@@ -72,10 +77,11 @@
 
 
   <!-- From ../../za6_moveit_config/launch/planning_context.launch -->
-  <!-- Load universal robot description format (URDF) -->
+  <!-- Load universal robot description format (URDF): xacro's output, with the robot's
+       kinematic calibration (~/.pathpilot/robot_calibration.yaml) when there is one -->
   <param if="$(arg load_robot_description)"
       name="$(arg robot_description)"
-      command="xacro mastering:=$(arg mastering) tool:=$(arg tool) stand:=$(arg stand) '$(find za6_description)/urdf/za6.xacro'"
+      command="rosrun za6_robot robot_description.py mastering:=$(arg mastering) tool:=$(arg tool) stand:=$(arg stand) '$(find za6_description)/urdf/za6.xacro'"
       />
 
   <!-- The semantic description that corresponds to the URDF -->

@@ -126,7 +126,7 @@ class HubFileSystemModel(BaseTableModel):
             if role == Qt.DisplayRole
             else {
                 self.Roles.SizeRole: lambda: item.get('size', 0),
-                self.Roles.LastModifiedRole: lambda: self._data_stamp(
+                self.Roles.LastModifiedRole: lambda: self._date_stamp(
                     item.get('mtime_utc', None)
                 ),
             }

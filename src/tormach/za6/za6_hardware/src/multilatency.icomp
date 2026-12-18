@@ -1,5 +1,5 @@
 component multilatency "Timing statistics for read+write functions";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 // For cycle_start HAL pin timestamps
 pin out s32 time_s "cycle start time, s";

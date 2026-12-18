@@ -52,3 +52,22 @@ def test_converting_acceleration_to_ros_works(units):
 
 def test_converting_acceleration_from_to_works(units):
     assert pytest.approx(units.fromTo(1.0, 'in/s^2', 'mm/s^2')) == 25.4
+
+
+@pytest.mark.parametrize(
+    'name, short_name',
+    [
+        ('inch', 'in'),
+        ('in', 'in'),
+        ('millimeter', 'mm'),
+        ('meter', 'm'),
+        ('degree', 'deg'),
+        ('radian', 'rad'),
+        ('second', 's'),
+        ('minute', 'min'),
+        ('', ''),
+        ('no_such_unit', 'no_such_unit'),
+    ],
+)
+def test_short_unit_name_matches_ui_config_keys(name, short_name):
+    assert Units.short_name(name) == short_name

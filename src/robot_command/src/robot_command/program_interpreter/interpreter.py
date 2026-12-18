@@ -1,13 +1,17 @@
 import contextlib
+import dis
 import multiprocessing
 import os
+import re
 import signal
 from typing import Any
 
 import sys
+import textwrap
 import time
 import traceback
 from multiprocessing import Event, Process
+from multiprocessing.connection import wait as wait_for_sentinels
 from multiprocessing.managers import SyncManager
 from threading import Lock, Thread
 
@@ -15,7 +19,7 @@ import fysom
 import rospy
 
 import robot_command.rpl
-from robot_command.rpl import init_rpl_interpreter
+from robot_command.rpl import init_rpl_interpreter, rpl_program_call_end
 from .loader import ProgramLoader
 from .shared import INTERPRETER_PROCESS_NAME
 from .types import (
@@ -34,12 +38,15 @@ from .types import (
     ProgramWrongStateError,
     FSMState,
     InterpreterReloadRequired,
+    ProgramProcessCrash,
+    ProgramProcessDied,
 )
 from .fsm import FSM
 from .reload_checker import ReloadChecker
 from .internal_exceptions import ProgramExit, ProgramPause, ProgramUpdate
 
 _QUEUE_CHECK_TIMEOUT = 0.01
+_RAISE_OPCODE = dis.opmap['RAISE_VARARGS']
 
 
 class ProgramInterpreter:
@@ -47,6 +54,7 @@ class ProgramInterpreter:
 
     def __init__(self, interpreter='simulation'):
         self._worker_process = None
+        self._monitor_thread = None
         self._status_thread = None
         self._manager = None
         self._command_queue = None
@@ -59,6 +67,7 @@ class ProgramInterpreter:
         self._state = InterpreterState.Idle
         self._reload_required = False
         self._reload_check_event = Event()
+        self._crash_reason = None
 
         self._status_update_cb = None
         self._status_update_cb_lock = Lock()
@@ -194,11 +203,29 @@ class ProgramInterpreter:
         )
         # self._worker_process.daemon = True
         self._worker_process.start()
+        self._monitor_thread = Thread(
+            name='ProgramProcessMonitor',
+            target=self._monitor_worker_process,
+            args=(self._worker_process,),
+        )
+        self._monitor_thread.daemon = True
+        self._monitor_thread.start()
 
     def _stop_worker_process(self):
         self._worker_stop_event.set()
         self._worker_process.join()
         self._worker_process = None
+        self._monitor_thread.join()
+        self._monitor_thread = None
+
+    def _monitor_worker_process(self, process):
+        """Reports a program process that ends without being stopped by stop()."""
+        wait_for_sentinels([process.sentinel])
+        if self._worker_stop_event.is_set():
+            return
+        process.join(timeout=1.0)  # collect the exit code
+        # queued behind the status updates the process sent before it ended
+        self._status_queue.put(ProgramProcessDied(process.exitcode, None))
 
     def _start_status_thread(self):
         self._status_thread = Thread(
@@ -243,6 +270,13 @@ class ProgramInterpreter:
                 self._reload_required = data.required
                 self._reload_check_event.set()
                 continue
+            if isinstance(data, ProgramProcessCrash):
+                self._crash_reason = data.reason
+                continue
+            if isinstance(data, ProgramProcessDied):
+                # no process is left to run commands
+                self._state = InterpreterState.RuntimeError
+                data = data._replace(reason=self._crash_reason)
             with self._status_update_cb_lock:
                 self._status_update_cb(data)
 
@@ -448,6 +482,29 @@ class InterpreterProcess:
         interpreter,
         command_lock,
     ):
+        try:
+            InterpreterProcess._worker(
+                stop_event,
+                command_queue,
+                status_queue,
+                interrupt_queue,
+                interpreter,
+                command_lock,
+            )
+        except BaseException as e:
+            # tell the worker why the process ends, then end it as before
+            InterpreterProcess._report_crash(status_queue, e)
+            raise
+
+    @staticmethod
+    def _worker(
+        stop_event,
+        command_queue,
+        status_queue,
+        interrupt_queue,
+        interpreter,
+        command_lock,
+    ):
         process = InterpreterProcess(
             stop_event,
             command_queue,
@@ -486,25 +543,110 @@ class InterpreterProcess:
             except Exception as e:
                 # Get the traceback object
                 type_, value, tb_raw = sys.exc_info()
-                tb = traceback.extract_tb(tb_raw)
-                trace = InterpreterProcess.format_limited_traceback(
-                    type_, value, tb
-                )
                 process._fsm.runtime_error()
-                if hasattr(e, 'msg'):  # SyntaxError
-                    message = e.msg
-                elif isinstance(e, ZeroDivisionError):
-                    message = e.args[0]
-                else:
-                    message = str(e)
-                message += f'\n-- EXTENDED INFO --\nTraceback: (most recent call last):\n{trace}'
-                process._report_error(type(e), message)
+                # The program's exception is arbitrary: if formatting it fails, still report an error,
+                # or the program process dies here and leaves the interpreter RUNNING.
+                try:
+                    message = InterpreterProcess.format_error_message(
+                        e,
+                        traceback.extract_tb(tb_raw),
+                        InterpreterProcess.error_kind(e, tb_raw),
+                    )
+                except Exception as format_error:
+                    message = (
+                        f'{type_.__name__} (formatting the error message failed: '
+                        f'{type(format_error).__name__})'
+                    )
+                process._report_error(type_, message)
                 on_abort_triggered = not on_abort_triggered
                 rospy.loginfo(
                     "Program errored, full traceback:\n"
-                    f"{''.join(traceback.format_tb(tb_raw))}"
+                    f"{''.join(traceback.format_exception(type_, value, tb_raw))}"
                 )
             time.sleep(_QUEUE_CHECK_TIMEOUT)
+
+    INTERNAL_ERROR_TEXT = (
+        'internal error, please save the log with the Log Data button '
+        'on the Status panel.'
+    )
+    # the robot_command package directory, from this module's own path: in a catkin devel space
+    # robot_command.__file__ is the devel shim, not where its modules (and their frames) live
+    _ROBOT_COMMAND_DIR = (
+        os.path.dirname(os.path.dirname(os.path.realpath(__file__))) + os.sep
+    )
+    _LIBRARY_DIRS = (os.path.dirname(os.__file__) + os.sep, '/opt/ros/')
+    # a call of a robot_command command with wrong arguments, e.g. "__init__() missing 1 required
+    # positional argument": the program's mistake, although raised inside robot_command
+    _ARGUMENT_ERROR = re.compile(
+        r'\(\) (missing \d+ required|takes |got an unexpected keyword|got multiple values)'
+    )
+
+    @staticmethod
+    def error_kind(e: Exception, tb_raw) -> str:
+        """
+        Classifies an exception that stopped the program, for the operator message:
+        'robot': one of robot_command's own exceptions (MovePlanningError, ...): its message says it;
+        'python': a Python error of the program, or one that robot_command raises on purpose (e.g. a
+        TypeError for a wrong argument): the class name helps the program's author;
+        'internal': an unexpected error inside robot_command code (not raised on purpose).
+        """
+        if type(e).__module__.split('.')[0] == 'robot_command':
+            return 'robot'
+        if isinstance(e, SyntaxError) or (
+            isinstance(e, TypeError)
+            and InterpreterProcess._ARGUMENT_ERROR.search(str(e))
+        ):
+            return 'python'
+        entries = []
+        while tb_raw is not None:
+            entries.append(tb_raw)
+            tb_raw = tb_raw.tb_next
+        # the innermost frame of the program or of robot_command decides (not a library's)
+        for i, entry in enumerate(reversed(entries)):
+            code = entry.tb_frame.f_code
+            filename = code.co_filename
+            if not filename.startswith('<'):  # not <string>, <frozen ...>
+                filename = os.path.realpath(filename)  # as _ROBOT_COMMAND_DIR
+            if filename.startswith(InterpreterProcess._ROBOT_COMMAND_DIR):
+                raised_on_purpose = (
+                    i == 0 and code.co_code[entry.tb_lasti] == _RAISE_OPCODE
+                )
+                return 'python' if raised_on_purpose else 'internal'
+            if not InterpreterProcess._is_library(filename):
+                return 'python'  # the program or a module next to it
+        return 'python'
+
+    @staticmethod
+    def _is_library(filename: str) -> bool:
+        return (
+            filename.startswith('<frozen')  # importlib
+            or '/site-packages/' in filename
+            or '/dist-packages/' in filename
+            or filename.startswith(InterpreterProcess._LIBRARY_DIRS)
+        )
+
+    @staticmethod
+    def format_error_message(
+        e: Exception, tb: traceback.StackSummary, kind: str = 'python'
+    ) -> str:
+        """
+        Formats the operator message for an exception raised by the program; kind: error_kind().
+        """
+        if isinstance(e, SyntaxError):
+            message = str(e.msg)
+        else:
+            message = str(e)
+        if kind == 'internal':
+            # the operator gets a hint; the error itself is at the end of the traceback (details)
+            message = InterpreterProcess.INTERNAL_ERROR_TEXT
+        elif kind != 'robot' or not message:
+            message = (
+                f'{type(e).__name__}: {message}'
+                if message
+                else type(e).__name__
+            )
+        trace = InterpreterProcess.format_limited_traceback(type(e), e, tb)
+        return f'{message}\n-- EXTENDED INFO --\nTraceback: (most recent call last):\n{trace}'
 
     @staticmethod
     def format_limited_traceback(
@@ -689,10 +831,24 @@ class InterpreterProcess:
         self.reset_interrupts()
         namespace = self._namespace.copy()
         exec(self._compiled, namespace)
+        exec(self.program_call_source(name, loop), namespace)
+
+    @staticmethod
+    def program_call_source(name, loop):
+        """Code that calls the program function name (main or a subprogram), once or in a loop. Moves
+        still queued when the call returns, or when exit() is called outside main() (where no end hook
+        is injected), run before the next pass or the exit."""
+        end = rpl_program_call_end.__name__
+        call = f'{name}()\n{end}(\'{name}() ends here\')\n'
         if loop:
-            exec(f'''while True: {name}()\n''', namespace)
+            call = 'while True:\n' + textwrap.indent(call, '    ')
         else:
-            exec(f'''{name}()\nexit()\n''', namespace)
+            call += 'exit()\n'
+        return (
+            'try:\n'
+            + textwrap.indent(call, '    ')
+            + f'except SystemExit:\n    {end}(\'exit()\')\n    raise\n'
+        )
 
     def _stop_program(self, _):
         raise ProgramExit()
@@ -714,11 +870,28 @@ class InterpreterProcess:
         command = self._churn_next_command()
         if command is None:
             return self._fsm.current in self.paused_states
-        with contextlib.suppress(fysom.FysomError):
+        self._run_queued_command(command)
+        return self._fsm.current in self.paused_states
+
+    # commands an operator or a client asks for: refused ones are logged, not dropped silently
+    _REPORTED_COMMANDS = (
+        InterpreterCommand.Load,
+        InterpreterCommand.Unload,
+        InterpreterCommand.Start,
+        InterpreterCommand.MDI,
+    )
+
+    def _run_queued_command(self, command):
+        try:
             self._command_switch.get(command.command, lambda data: None)(
                 command.data
             )
-        return self._fsm.current in self.paused_states
+        except fysom.FysomError:
+            if command.command in self._REPORTED_COMMANDS:
+                rospy.logwarn(
+                    f'Interpreter: {command.command.name} ignored in state '
+                    f'{self._fsm.current}'
+                )
 
     def _churn_stop_command(self):
         command = self._churn_next_command(
@@ -731,10 +904,7 @@ class InterpreterProcess:
         if command is None:
             return None
 
-        with contextlib.suppress(fysom.FysomError):
-            self._command_switch.get(command.command, lambda data: None)(
-                command.data
-            )
+        self._run_queued_command(command)
         return command
 
     def _churn_next_command(self, peek=None):
@@ -774,7 +944,18 @@ class InterpreterProcess:
         self._status_queue.put(FSMState(event, source, destination))
 
     def _report_error(self, type_, message):
-        self._status_queue.put(ProgramError(type_, message))
+        # Send the exception class by name: pickling the class itself needs its module to be importable
+        # on the receiving side, which fails for exceptions defined in a module next to the program,
+        # and the failed put() then kills the program process with the interpreter left RUNNING.
+        self._status_queue.put(ProgramError(type_.__name__, message))
+
+    @staticmethod
+    def _report_crash(status_queue, exception):
+        reason = ''.join(
+            traceback.format_exception_only(type(exception), exception)
+        ).strip()
+        with contextlib.suppress(Exception):  # the queue may be what failed
+            status_queue.put(ProgramProcessCrash(reason))
 
     def _default_interrupt_handler(self, _source_id, _number, _value):
         pass

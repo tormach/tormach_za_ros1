@@ -59,6 +59,17 @@
 
   <param name="hal_mgr/hal_file_dir" value="$(find za6_hardware)/halfiles" />
   <param name="hal_mgr/lcec_config_file" value="$(arg lcec_config_file)" unless="$(arg sim)" />
+  <!-- Send the EtherCAT frame right after reading it (true) or at the end
+       of the HAL thread (false).  Default true for IS620N and SV660N,
+       whose lcec XMLs also lock the HAL thread to the DC reference clock
+       (refClockSyncCycles="-1"); without that lock the SYNC0 phase is
+       random per startup and sending first does not help.  Env
+       EC_SEND_FIRST=true|false overrides. -->
+  <param
+      name="hal_mgr/ec_send_first"
+      value="$(eval optenv('EC_SEND_FIRST', 'true' if arg('drive_type') in ('IS620N', 'SV660N') else 'false') == 'true')"
+      unless="$(arg sim)"
+      />
 
   <!-- EtherCAT drive configuration params -->
   <param name="hal_mgr/drive_type" value="$(arg drive_type)" unless="$(arg sim)" />

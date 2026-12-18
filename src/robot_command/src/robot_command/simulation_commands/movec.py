@@ -19,6 +19,7 @@ class MoveC(Move):
         accel_scale=0.5,
         duration=None,
         strict_limits=False,
+        blend=None,
     ):
         super().__init__()
         self.interim = self._check_target(interim)
@@ -30,6 +31,7 @@ class MoveC(Move):
         self.accel_scale = accel_scale
         self.duration = duration
         self.strict_limits = strict_limits
+        self.blend = self._check_blend(blend, self.duration, probe)
 
     def execute(self):
         print(f'executing movec command: {self.interim} {self.target}')

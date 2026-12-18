@@ -10,6 +10,7 @@ from robot_command.program_interpreter import (
     ProgramState,
     ProgramPosition,
     ProgramError,
+    ProgramProcessDied,
     MdiSyntaxError,
     ProgramSyntaxError,
 )
@@ -440,6 +441,48 @@ def test_error_in_program_results_in_error_state_and_can_be_reset(
 
 
 @pytest.fixture
+def local_exception_program(tmpdir):
+    (tmpdir / 'local_errors.py').write(
+        'class LocalError(RuntimeError):\n' '    pass\n'
+    )
+    source = '''\
+import local_errors
+
+def main():
+    raise local_errors.LocalError('raised by the program')
+'''
+    return write_program(tmpdir, source, 'local_exception_program.py')
+
+
+def test_error_class_from_program_local_module_is_reported(
+    interpreter, local_exception_program
+):
+    # the class can't be unpickled outside the program process: it must still reach the error state
+    states, errors = [], []
+    interpreter.status_update_cb = lambda msg: append_state(
+        msg, states, errors=errors
+    )
+
+    interpreter.start()
+    interpreter.load_program(local_exception_program)
+    interpreter.start_program()
+    wait_for_commands(
+        [
+            (InterpreterState.Idle, None),
+            (InterpreterState.Stopped, None),
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.RuntimeError, None),
+        ],
+        states,
+    )
+    assert errors[0].type == 'LocalError'
+    assert errors[0].message.startswith('LocalError: raised by the program')
+    interpreter.stop_program()
+    wait_for_commands([(InterpreterState.Stopped, None)], states)
+    interpreter.stop()
+
+
+@pytest.fixture
 def syntax_error_program(tmpdir):
     source = '''\
 def main():
@@ -847,6 +890,50 @@ def test_abort_handler_is_called_when_program_is_stopped_with_error(
     assert_file_content(tmpdir, 'abort.txt', 'abort')
 
 
+# test that the abort handler is called when the program calls exit(), and when main() ends
+# without looping (the program then ends with an implicit exit())
+@pytest.fixture
+def abort_handler_program_exit(tmpdir):
+    def make(body):
+        source = f'''\
+def on_abort():
+    with open('{str(tmpdir)}/abort.txt', 'w') as f:
+        f.write('abort')
+
+def main():
+    {body}
+'''
+        return write_program(tmpdir, source, 'abort_handler_program_exit.py')
+
+    return make
+
+
+@pytest.mark.parametrize('body, loop', [('exit()', True), ('pass', False)])
+def test_abort_handler_is_called_on_exit_and_at_the_end_of_main(
+    interpreter, abort_handler_program_exit, tmpdir, body, loop
+):
+    states = []
+    interpreter.status_update_cb = lambda msg: append_state(msg, states)
+
+    interpreter.start()
+    interpreter.load_program(abort_handler_program_exit(body))
+    interpreter.start_subprogram('main', loop)
+    wait_for_commands(
+        [
+            (InterpreterState.Idle, None),
+            (InterpreterState.Stopped, None),
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.Stopped, None),
+        ],
+        states,
+    )
+    interpreter.stop()
+
+    assert_file_content(
+        tmpdir, 'abort.txt', 'abort', "abort handler was not called"
+    )
+
+
 # test that the pause handler is called when the program is paused
 @pytest.fixture
 def pause_handler_program(tmpdir):
@@ -1146,3 +1233,240 @@ def test_program_position_is_reported_again_after_pause(
     assert positions[0].filename == pause_handler_program_sleep
 
     interpreter.stop()
+
+
+@pytest.fixture
+def inline_exception_program(tmpdir):
+    source = '''\
+class InlineError(RuntimeError):
+    pass
+
+def main():
+    raise InlineError('raised by the program')
+'''
+    return write_program(tmpdir, source, 'inline_exception_program.py')
+
+
+def test_error_class_defined_in_the_program_is_reported(
+    interpreter, inline_exception_program
+):
+    states, errors = [], []
+    interpreter.status_update_cb = lambda msg: append_state(
+        msg, states, errors=errors
+    )
+
+    interpreter.start()
+    interpreter.load_program(inline_exception_program)
+    interpreter.start_program()
+    wait_for_commands(
+        [
+            (InterpreterState.Idle, None),
+            (InterpreterState.Stopped, None),
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.RuntimeError, None),
+        ],
+        states,
+    )
+    assert errors[0].type == 'InlineError'
+    interpreter.stop_program()
+    wait_for_commands([(InterpreterState.Stopped, None)], states)
+    interpreter.stop()
+
+
+ODD_EXCEPTION_PROGRAMS = {
+    'bare_zero_division': (
+        '''\
+def main():
+    raise ZeroDivisionError
+''',
+        'ZeroDivisionError',
+        'ZeroDivisionError\n',
+    ),
+    'non_str_msg_attribute': (
+        '''\
+class CodedError(RuntimeError):
+    def __init__(self, code):
+        super().__init__(f'error code {code}')
+        self.msg = code
+
+def main():
+    raise CodedError(42)
+''',
+        'CodedError',
+        'CodedError: error code 42',
+    ),
+    'str_raises': (
+        '''\
+class BrokenError(RuntimeError):
+    def __str__(self):
+        raise ValueError('broken __str__')
+
+def main():
+    raise BrokenError()
+''',
+        'BrokenError',
+        'BrokenError',
+    ),
+}
+
+
+@pytest.mark.parametrize('name', sorted(ODD_EXCEPTION_PROGRAMS))
+def test_error_that_is_hard_to_format_is_reported(interpreter, tmpdir, name):
+    # building the error message must not kill the program process and leave the interpreter RUNNING
+    source, error_type, text = ODD_EXCEPTION_PROGRAMS[name]
+    path = write_program(tmpdir, source, f'{name}.py')
+    states, errors = [], []
+    interpreter.status_update_cb = lambda msg: append_state(
+        msg, states, errors=errors
+    )
+
+    interpreter.start()
+    interpreter.load_program(path)
+    interpreter.start_program()
+    wait_for_commands(
+        [
+            (InterpreterState.Idle, None),
+            (InterpreterState.Stopped, None),
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.RuntimeError, None),
+        ],
+        states,
+    )
+    assert errors[0].type == error_type
+    assert errors[0].message.startswith(text)
+    interpreter.stop_program()
+    wait_for_commands([(InterpreterState.Stopped, None)], states)
+    interpreter.stop()
+
+
+ERROR_TEXT_PROGRAMS = {
+    # robot_command's own errors: the message only
+    'robot_error': (
+        """\
+from robot_command.rpl import MovePlanningError
+
+def main():
+    raise MovePlanningError('movel cannot be planned: no valid path was found.')
+""",
+        'MovePlanningError',
+        'movel cannot be planned: no valid path was found.\n',
+    ),
+    # Python errors of the program: with the class name
+    'python_error': (
+        """\
+def main():
+    undefined_name
+""",
+        'NameError',
+        "NameError: name 'undefined_name' is not defined\n",
+    ),
+}
+
+
+@pytest.mark.parametrize('name', sorted(ERROR_TEXT_PROGRAMS))
+def test_error_text_by_kind_of_error(interpreter, tmpdir, name):
+    source, error_type, text = ERROR_TEXT_PROGRAMS[name]
+    path = write_program(tmpdir, source, f'{name}.py')
+    states, errors = [], []
+    interpreter.status_update_cb = lambda msg: append_state(
+        msg, states, errors=errors
+    )
+
+    interpreter.start()
+    interpreter.load_program(path)
+    interpreter.start_program()
+    wait_for_commands(
+        [
+            (InterpreterState.Idle, None),
+            (InterpreterState.Stopped, None),
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.RuntimeError, None),
+        ],
+        states,
+    )
+    assert errors[0].type == error_type
+    assert errors[0].message.startswith(text)
+    interpreter.stop_program()
+    wait_for_commands([(InterpreterState.Stopped, None)], states)
+    interpreter.stop()
+
+
+def wait_for_message(type_, messages, timeout=WAIT_TIMEOUT_S):
+    start = time.time()
+    while True:
+        found = [msg for msg in messages if isinstance(msg, type_)]
+        if found:
+            return found
+        if time.time() - start > timeout:
+            raise TimeoutError(f"Timeout waiting for {type_.__name__}")
+        time.sleep(POLL_INTERVAL_S)
+
+
+@pytest.mark.parametrize(
+    'statement, exitcode',
+    [('os._exit(3)', 3), ('os.kill(os.getpid(), signal.SIGKILL)', -9)],
+    ids=['exit', 'killed'],
+)
+def test_program_process_ending_while_running_is_reported(
+    interpreter, tmpdir, statement, exitcode
+):
+    source = f'''\
+import os
+import signal
+
+def main():
+    {statement}
+'''
+    program = write_program(tmpdir, source, 'ending_program.py')
+    messages = []
+    interpreter.status_update_cb = messages.append
+
+    interpreter.start()
+    interpreter.load_program(program)
+    interpreter.start_program()
+    died = wait_for_message(ProgramProcessDied, messages)
+
+    assert died == [ProgramProcessDied(exitcode, None)]
+    assert not interpreter._is_program_running()
+    interpreter.stop()
+
+
+def test_exception_ending_program_process_is_reported(interpreter, tmpdir):
+    # an internal error that escapes the interpreter loop, like a FysomError
+    # from an event that is invalid in the current state
+    source = '''\
+from robot_command.program_interpreter import InterpreterProcess
+
+def main():
+    InterpreterProcess.interp_process()._fsm.current = 'idle'
+    raise RuntimeError('raised by the program')
+'''
+    program = write_program(tmpdir, source, 'fsm_error_program.py')
+    messages = []
+    interpreter.status_update_cb = messages.append
+
+    interpreter.start()
+    interpreter.load_program(program)
+    interpreter.start_program()
+    died = wait_for_message(ProgramProcessDied, messages)
+
+    assert len(died) == 1
+    assert died[0].exitcode == 1
+    assert died[0].reason.startswith('fysom.FysomError: event runtime_error')
+    interpreter.stop()
+
+
+def test_stopping_interpreter_does_not_report_ended_program_process(
+    interpreter, sample_program
+):
+    messages = []
+    interpreter.status_update_cb = messages.append
+
+    interpreter.start()
+    interpreter.load_program(sample_program)
+    interpreter.start_program()
+    wait_for_message(ProgramState, messages)
+    interpreter.stop()
+
+    time.sleep(SETTLE_TIME_S)
+    assert not [m for m in messages if isinstance(m, ProgramProcessDied)]

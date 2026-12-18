@@ -1,0 +1,12 @@
+# Cartesian limits read only by tormach_planner (robot_command); Pilz keeps using
+# cartesian_limits.yaml. The translation limits are the same as there. The rotation limits are
+# caps on what the joint limits typically allow; the joint limits stay the exact per-pose bound in
+# the planner. velocity_scale and accel_scale are fractions of all four; an absolute velocity= or
+# accel= is held within the full rotation limits wherever the joint limits allow it.
+# A robot without this file: the planner uses cartesian_limits.
+tormach_planner:
+  cartesian_limits:
+    max_trans_vel: 1.5  # m/s
+    max_trans_acc: 4.0  # m/s^2
+    max_rot_vel: 3.5  # rad/s
+    max_rot_acc: 14.0  # rad/s^2

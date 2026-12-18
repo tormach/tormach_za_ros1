@@ -320,6 +320,30 @@ Visualization Manager:
         {}
       Queue Size: 100
       Value: true
+    - Class: rviz/MarkerArray
+      Enabled: true
+      Marker Topic: /toolpath_preview/markers
+      Name: Program Path
+      Namespaces:
+        {}
+      Queue Size: 1
+      Value: true
+    - Class: rviz/MarkerArray
+      Enabled: true
+      Marker Topic: /toolpath_preview/progress_markers
+      Name: Program Progress
+      Namespaces:
+        {}
+      Queue Size: 1
+      Value: true
+    - Class: rviz/MarkerArray
+      Enabled: true
+      Marker Topic: /toolpath_preview/jog_markers
+      Name: Jog History
+      Namespaces:
+        {}
+      Queue Size: 1
+      Value: true
     - Alpha: 1
       Buffer Length: 1
       Class: rviz/Path

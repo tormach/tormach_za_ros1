@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from robot_command.robot_program import RobotProgram as Program
 from .waypoints import Waypoints
+from ..units import Units
 
 QML_IMPORT_NAME = 'pathpilot.robot.program'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -13,7 +14,11 @@ QML_IMPORT_MINOR_VERSION = 0
 @QmlElement
 @QmlUncreatable("RobotProgram is not creatable in QML")
 class RobotProgram(Waypoints, Program):
-    """Wraps the pure Python object to enable signals and QML compatibility."""
+    """Wraps the pure Python object to enable signals and QML compatibility.
+
+    The unit properties use short unit names ('in', not 'inch' as a program
+    may spell it), as the UI config and set_units() do.
+    """
 
     reset = Signal()
     blockAboutToBeCreated = Signal(str, bool)
@@ -34,6 +39,9 @@ class RobotProgram(Waypoints, Program):
     headerAutoUpdatedChanged = Signal()
     linearUnitDecimalsChanged = Signal(int)
     angularUnitDecimalsChanged = Signal(int)
+
+    DEFAULT_LINEAR_UNIT_DECIMALS = 4
+    DEFAULT_ANGULAR_UNIT_DECIMALS = 3
 
     def __init__(self, parent=None, **kwargs):
         super().__init__(parent=parent, **kwargs)
@@ -56,31 +64,31 @@ class RobotProgram(Waypoints, Program):
 
     @Property(str, notify=linearUnitChanged)
     def linearUnit(self):
-        return self.linear_unit
+        return Units.short_name(self.linear_unit)
 
     @linearUnit.setter
     def linearUnit(self, value):
-        if value == self.linear_unit:
+        if Units.short_name(value) == self.linearUnit:
             return
         self.reset_data(linear_unit=value)
 
     @Property(str, notify=angularUnitChanged)
     def angularUnit(self):
-        return self.angular_unit
+        return Units.short_name(self.angular_unit)
 
     @angularUnit.setter
     def angularUnit(self, value):
-        if value == self.angular_unit:
+        if Units.short_name(value) == self.angularUnit:
             return
         self.reset_data(angular_unit=value)
 
     @Property(str, notify=timeUnitChanged)
     def timeUnit(self):
-        return self.time_unit
+        return Units.short_name(self.time_unit)
 
     @timeUnit.setter
     def timeUnit(self, value):
-        if value == self.time_unit:
+        if Units.short_name(value) == self.timeUnit:
             return
         self.reset_data(time_unit=value)
 
@@ -95,6 +103,13 @@ class RobotProgram(Waypoints, Program):
         self.linear_unit_decimals = value
         self.linearUnitDecimalsChanged.emit(value)
 
+    @linearUnitDecimals.resetter
+    def linearUnitDecimals(self):
+        # QML resets the property when its binding yields undefined, e.g. for
+        # a unit missing from the decimals config; without a resetter that
+        # raised "'NoneType' object is not callable"
+        self.linearUnitDecimals = self.DEFAULT_LINEAR_UNIT_DECIMALS
+
     @Property(int, notify=angularUnitDecimalsChanged)
     def angularUnitDecimals(self):
         return self.angular_unit_decimals
@@ -105,6 +120,10 @@ class RobotProgram(Waypoints, Program):
             return
         self.angular_unit_decimals = value
         self.angularUnitDecimalsChanged.emit(value)
+
+    @angularUnitDecimals.resetter
+    def angularUnitDecimals(self):  # see linearUnitDecimals
+        self.angularUnitDecimals = self.DEFAULT_ANGULAR_UNIT_DECIMALS
 
     @Property(bool, notify=headerAutoUpdatedChanged)
     def headerAutoUpdated(self):

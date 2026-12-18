@@ -417,12 +417,15 @@ class TestDrive402IS620(TestDrive402Base):
         obj.sm402.set_goal_state('FAULT')
         self.set_state(obj, 'FAULT')
 
-        # Look for warning
+        # FAULT goes to the log; the operator message comes from
+        # OperatorMessages
         print('prev, curr:', obj.sm402.prev_state, obj.sm402.curr_state)
         assert obj.sm402.drive_state_changed()
+        self.mock_rospy.loginfo.reset_mock()
         obj.log_error_state()
-        self.mock_rospy.logwarn.assert_called()
-        self.mock_rospy.logwarn.reset_mock()
+        self.mock_rospy.logwarn.assert_not_called()
+        self.mock_rospy.loginfo.assert_called()
+        self.mock_rospy.loginfo.reset_mock()
 
         # Don't try to recover
         obj.sm402.update_state(True, True, 0x08)
@@ -444,18 +447,18 @@ class TestDrive402IS620(TestDrive402Base):
         assert not obj.sm402.slave_online_changed
         assert obj.sm402.slave_oper_changed
         obj.log_error_state()
-        self.mock_rospy.logwarn.assert_called()
-        self.mock_rospy.logwarn.reset_mock()
-        self.mock_rospy.loginfo.assert_not_called()
+        self.mock_rospy.logwarn.assert_not_called()
+        self.mock_rospy.loginfo.assert_called()
+        self.mock_rospy.loginfo.reset_mock()
 
         # Drive goes offline, not operational
         obj.sm402.update_state(False, False, 0x08)
         assert obj.sm402.slave_online_changed
         assert not obj.sm402.slave_oper_changed
         obj.log_error_state()
-        self.mock_rospy.logwarn.assert_called()
-        self.mock_rospy.logwarn.reset_mock()
-        self.mock_rospy.loginfo.assert_not_called()
+        self.mock_rospy.logwarn.assert_not_called()
+        self.mock_rospy.loginfo.assert_called()
+        self.mock_rospy.loginfo.reset_mock()
 
         # Drive remains offline, not operational
         obj.sm402.update_state(False, False, 0x08)
@@ -493,7 +496,9 @@ class TestDrive402IS620(TestDrive402Base):
         assert obj.pins.error_code.changed
         obj.publish_error()
         obj.topics['error'].publish.assert_called()
-        self.mock_rospy.logerr.assert_called()
+        self.mock_rospy.logerr.assert_not_called()
+        self.mock_rospy.loginfo.assert_called()
+        assert obj.error_text().startswith('code 0x0101: ')
         obj.topics['error'].publish.reset_mock()
 
         # Error recovered
@@ -513,9 +518,10 @@ class TestDrive402IS620(TestDrive402Base):
         obj.pins.error_code.set(0x0101)
         assert obj.pins.error_code.changed
 
+        self.mock_rospy.loginfo.reset_mock()
         obj.publish_status()
         # log_error_state ran
-        self.mock_rospy.logwarn.assert_called()
+        self.mock_rospy.loginfo.assert_called()
         # publish_error ran
         obj.topics['error'].publish.assert_called()
 

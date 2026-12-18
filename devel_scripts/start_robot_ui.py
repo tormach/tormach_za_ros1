@@ -184,7 +184,7 @@ def options() -> argparse.Namespace:
     )
 
     args = parser.parse_args()
-
+    args.robot = None
     # Base checking
     if args.subparser_used == "za6":
         if args.sim and args.robot is not None:

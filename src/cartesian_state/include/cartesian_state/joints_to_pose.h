@@ -60,9 +60,9 @@ private:
 
   void readParameters(const ros::NodeHandle& n);
 
-  geometry_msgs::Pose getRobotPose(const std::vector<double>&,
-                                   const std::string& tool_frame,
-                                   const std::string& base_frame);
+  bool getRobotPose(const std::vector<double>& position,
+                    const std::string& tool_frame,
+                    const std::string& base_frame, geometry_msgs::Pose& pose);
 
   void jointsCB(const sensor_msgs::JointStateConstPtr& msg);
 

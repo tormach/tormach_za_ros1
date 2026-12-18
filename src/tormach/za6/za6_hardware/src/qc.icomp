@@ -1,5 +1,5 @@
 component qc "system identification and feedforward";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin in float pos_in=0 "position input [rad]";
 pin out float pos_out=0 "position output [rad]";

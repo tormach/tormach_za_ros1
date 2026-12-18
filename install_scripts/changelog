@@ -5,12 +5,61 @@
 
 PathPilotRobot:
   Versions:
-  - Version: 3.2.6
-    Codename: June 2025 Public Release
-    Description: June 2025 First Public Release
-    CreatedAt: 2025-06-23T14:57:28-05:00
-    Changelog: >-
-        First public release of complete PathPilot Robot stack.
-        https://github.com/tormach/tormach_za_ros1/
+  - Version: 3.2.10-pre4
+    Codename: December 2026 Prerelease 4
+    Description: New motion planner, G-code, toolpath preview
 
-    EULA: *FIRST_EULA_VERSION
+    CreatedAt: 2026-12-06T10:47:36-06:00
+    Changelog: >-
+      Notable changes since 3.2.10-pre3:
+        - Clear status messages for robot power and E-stop: one message for the whole robot instead of one per drive, with the steps to recover.  The status screen tells an E-stop ("E-stop pressed. Robot stopped. ...") from a control cabinet power loss ("Robot lost power. ..."), and says when power comes back ("Robot power on. Press Reset to enable the robot.") and when the robot is enabled.  A lost joint or a drive fault names the joint.
+        - Pressing Reset with the E-stop in or the cabinet off now says why the robot can't be enabled, instead of waiting for the drives.
+        - EtherCAT: switching the control cabinet off and on with PathPilot running no longer leaves a drive unable to synchronize.
+        - Retuned servo gains for smoother, more accurate motion.
+        - The program preview now draws run_gcode toolpaths: feed moves in white and rapids in grey, placed by the active user frame.  Moves after run_gcode are shown in green until the next movej() to a joint waypoint.
+        - New, plain-language software license agreement (you will be asked to accept it when installing).  PathPilot Robot's own code is now under the BSD 3-Clause open-source license.
+
+    EULA: &EULA_2026_12 >-
+      <html>
+      <head>
+      <style>
+      h1 { font-size: large; }
+      </style>
+      </head>
+      <body>
+      <h1>Tormach PathPilot Software License Agreement</h1>
+      <p>Tormach, Inc. · 4510 Helgesen Rd, Madison, WI 53718</p>
+      <h3>The short version</h3>
+      <p>PathPilot is open source. You can use it, read it, modify it, and share it under the open-source licenses it comes with. Nothing in this agreement takes those rights away. The software comes with no warranty (your machine's warranty is separate), we collect only the data you allow, and if you sell your machine, the software and this license go with it. The details are below.</p>
+      <p>This agreement is between you and Tormach, Inc. and covers Tormach's PathPilot machine and robot control software: the programs, their source code, their documentation, and any updates we provide (together, "the Software"). In this agreement, "your Machine" means the Tormach machine tool or robot the Software controls, including its control computer. By installing or using the Software, you're agreeing to these terms. If you don't agree, don't use the Software.</p>
+      <h3>1. This software is open source</h3>
+      <p>Tormach's own code is open source: the GNU GPL for PathPilot on mills, lathes and routers, and the BSD 3-Clause license for PathPilot Robot. Components from others (Linux, LinuxCNC, ROS and more) keep their own open-source licenses, which come with them. Nothing in this agreement takes away a right those licenses give you, and if anything here conflicts with them, they win.</p>
+      <h3>2. Getting the source code</h3>
+      <p>We publish the source code at github.com/tormach. If the version you have isn't there, contact us at tormach.com/support and we'll send it to you at no more than our cost of sending it, for at least three years after we last shipped that version.</p>
+      <h3>3. What this agreement doesn't cover</h3>
+      <p>Images, icons and other artwork that ship with the Software are not open source unless a file says otherwise. You may use them with the Software and your Machine, but not separately. The Tormach name and logo are our trademarks. If you distribute a modified version of the Software, keep our copyright notices intact (the open-source licenses require this too) and make it clear that your version is modified — don't pass it off as ours.</p>
+      <h3>4. Updates</h3>
+      <p>The Software can check Tormach's servers for updates and offer them to you. It installs an update only when you choose it, and you can keep using the version you have or choose not to check at all. Updates are covered by this same agreement unless they arrive with a new one that you accept. We aren't obligated to provide updates or support — though we always have because we want your Machine running at its best.</p>
+      <h3>5. Data</h3>
+      <p>If you allow it, the Software may send information to Tormach that helps us find bugs and understand how the Software is used in the real world, such as your Software version and settings. If you sign in with a Tormach account, or send us logs, that information is linked to your account and may include your programs and machine settings; we use it only to support you and improve the Software. What's collected and how it's used are described in our Privacy Policy at tormach.com/privpolicy.html, which is part of this agreement.</p>
+      <h3>6. No warranty on the software</h3>
+      <p>Machine tools and robots are serious equipment, and all software has bugs. So, in the capital letters the law asks for:</p>
+      <p><b>THE SOFTWARE IS PROVIDED "AS IS," WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. TORMACH DOES NOT WARRANT THAT THE SOFTWARE WILL MEET YOUR REQUIREMENTS OR BE ERROR-FREE. YOU USE IT AT YOUR OWN RISK.</b></p>
+      <p>This is standard for open-source software — the open-source licenses say the same thing. It applies to the Software only and doesn't change the warranty on your Tormach Machine. It's also one more reason to prove out new programs at low speed, use your judgment, and stay clear of your Machine's working area while it can move.</p>
+      <h3>7. Safety is your responsibility</h3>
+      <p>The Software is not a safety-rated control system. You're responsible for the programs you run and for the safe setup and use of your Machine, including any guarding, emergency stops, and safety devices that applicable standards and regulations require. For a robot, that includes a risk assessment of the cell it works in. Don't use the Software where a failure could cause death or serious injury on its own, such as in medical, aviation or nuclear applications.</p>
+      <h3>8. Limits on our liability</h3>
+      <p><b>TO THE MAXIMUM EXTENT THE LAW ALLOWS, TORMACH IS NOT LIABLE FOR INDIRECT, INCIDENTAL, CONSEQUENTIAL, SPECIAL, OR PUNITIVE DAMAGES ARISING OUT OF THE SOFTWARE OR THIS AGREEMENT — INCLUDING LOST PROFITS, LOST DATA, OR BUSINESS INTERRUPTION — EVEN IF WE'VE BEEN TOLD SUCH DAMAGES ARE POSSIBLE. OUR TOTAL LIABILITY IN CONNECTION WITH THE SOFTWARE IS CAPPED AT US $25.</b></p>
+      <p>Some jurisdictions don't allow these limits, so parts of this may not apply to you. In plain terms: the Software itself costs you nothing beyond your machine, and we can't take on unlimited liability for it.</p>
+      <h3>9. Export law</h3>
+      <p>U.S. export law applies to the Software. Don't export or re-export it to any country under U.S. embargo, or to anyone on U.S. government denied-party lists. By using the Software, you're confirming you're not in either category.</p>
+      <h3>10. If you sell your Machine</h3>
+      <p>The Software goes with it, or with its control computer if you sell that on its own. Your rights under this agreement transfer to the buyer, provided the buyer accepts these terms and you hand over your copies and stop using them. (The buyer also gets the same open-source rights everyone does — those never depended on this agreement.)</p>
+      <h3>11. Ending this agreement</h3>
+      <p>You can end this agreement at any time by deleting the Software and your copies of it. If you violate these terms, the rights Tormach grants you here end automatically — though your rights under the open-source licenses are governed by those licenses' own terms, not ours. Sections 6, 7, 8, and 12 survive termination.</p>
+      <h3>12. The legal housekeeping</h3>
+      <p>This is the entire agreement between us about the Software, replacing anything earlier. It's governed by Wisconsin law, and any disputes belong in the state or federal courts in Milwaukee, Wisconsin (we hope it never comes to that). If a court finds part of this agreement unenforceable, the rest still stands. If we revise this agreement, the new version applies to Software releases that ship with it — we won't change the deal on software you already have.</p>
+      <p>Questions? Visit tormach.com/support.</p>
+      <p>Thanks for reading all the way down. Now go make something.</p>
+      </body>
+      </html>

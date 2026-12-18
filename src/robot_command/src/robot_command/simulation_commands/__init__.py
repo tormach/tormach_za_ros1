@@ -18,8 +18,10 @@ from .set_user_frame import SetUserFrame
 from .set_tool_frame import SetToolFrame
 from .get_user_frame import GetUserFrame
 from .get_active_user_frame import GetActiveUserFrame
+from .list_user_frames import ListUserFrames
 from .get_tool_frame import GetToolFrame
 from .get_active_tool_frame import GetActiveToolFrame
+from .list_tool_frames import ListToolFrames
 from .change_user_frame import ChangeUserFrame
 from .change_tool_frame import ChangeToolFrame
 from .user_frame import UserFrame
@@ -35,6 +37,7 @@ from .get_param import GetParam
 from .delete_param import DeleteParam
 from .load_trajectory import LoadTrajectory
 from .execute_trajectory import ExecuteTrajectory
+from .run_gcode import RunGCode
 from .save_trajectory import SaveTrajectory
 from .probe_cycle import ProbeCycle
 from .to_local_pose import ToLocalPose
@@ -70,8 +73,10 @@ commands = [
     SetToolFrame,
     GetUserFrame,
     GetActiveUserFrame,
+    ListUserFrames,
     GetActiveToolFrame,
     GetToolFrame,
+    ListToolFrames,
     ChangeUserFrame,
     ChangeToolFrame,
     UserFrame,
@@ -87,6 +92,7 @@ commands = [
     DeleteParam,
     LoadTrajectory,
     ExecuteTrajectory,
+    RunGCode,
     SaveTrajectory,
     ToLocalPose,
     RegisterInterrupt,

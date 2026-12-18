@@ -236,21 +236,23 @@ class Drive402:
         self.publish_error()
 
     def log_error_state(self):
+        # Details for the log; the operator sees one message for the
+        # whole robot (see operator_messages.py)
         if self.sm402.slave_online_changed:
             if self.sm402.slave_online:
                 rospy.loginfo(f"{self.drive_name} came online")
             else:
-                rospy.logwarn(f"{self.drive_name} went offline")
+                rospy.loginfo(f"{self.drive_name} went offline")
         if self.sm402.slave_oper_changed:
             if self.sm402.slave_oper:
                 rospy.loginfo(f"{self.drive_name} came operational")
             else:
-                rospy.logwarn(f"{self.drive_name} went non-operational")
+                rospy.loginfo(f"{self.drive_name} went non-operational")
         if not self.sm402.operational:
             return  # Don't care about state
         if self.sm402.drive_state_changed():
             if self.sm402.curr_state == 'FAULT':
-                rospy.logwarn(f"{self.drive_name} entered 'FAULT' state")
+                rospy.loginfo(f"{self.drive_name} entered 'FAULT' state")
             elif self.sm402.prev_state == 'FAULT':
                 rospy.loginfo(f"{self.drive_name} left 'FAULT' state")
 
@@ -293,6 +295,14 @@ class Drive402:
         if not self.pins.error_code.get():
             rospy.loginfo(f"{self.drive_name}: No Error")
         else:
-            rospy.logerr(
+            rospy.loginfo(
                 f"{self.drive_name}: Error {err_hex}: {description}\n{solution}"
             )
+
+    def error_text(self):
+        # Error code and description for operator messages
+        err_code = self.pins.error_code.get() & 0xFFFF
+        if not err_code:
+            return "no error code"
+        description = self.get_error_info(err_code)['description']
+        return f"code {self.error_code_hex(err_code)}: {description}"

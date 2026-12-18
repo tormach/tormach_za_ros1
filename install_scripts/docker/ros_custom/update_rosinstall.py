@@ -64,7 +64,7 @@ class RosinstallUpdater:
                     # Alex's pipeline changes + tweaks to TOTG to detect smaller angle changes
                     # Rebased to latest upstream, branch, fix for rviz plugin memory leak
                     #   alex/2023-12-12-fix-rviz-memory-leak
-                    version='931bf848246e2e8b62afabdf35f3c08ad738e027',
+                    version='f3fb98f625e6c6a4c016c3d96b9c89c37548b365',
                 ),
                 status='maintained',
             ),
@@ -119,7 +119,7 @@ class RosinstallUpdater:
                     test_pull_requests=True,
                     type='git',
                     url='https://github.com/tormach/ros_controllers.git',
-                    version='5d9b63ecb4578a54e290401813b08e096e1f030a',
+                    version='651d41b798d4eb10f5e3f0088656fd97c8ce6268',
                 ),
                 status='maintained',
             ),
@@ -139,11 +139,12 @@ class RosinstallUpdater:
                 # includes rob-1003 trajecotry slowdown and delayed stop hotfix
                 # includes maxvel slider glitch fix
                 # includes rob-1012 joint jerk fix: compensated quintic trajectory timestamps
+                # includes rob-1026 broken probing moves fix
                 source=dict(
                     test_pull_requests=True,
                     type='git',
                     url='https://github.com/tormach/hal_ros_control.git',
-                    version='bc715a2e76836cbf2c263be2ff3d6b798debd6ed',
+                    version='f4b28b9b92dcfd506a73f076eac3d44282c04c3f',
                 ),
                 status='maintained',
             ),

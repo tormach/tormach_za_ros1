@@ -2,6 +2,7 @@
 <launch>
   <arg name="interpreter" default="execution" />
   <arg name="debug" default="false" />
+  <arg name="toolpath_preview" default="false" />
 
   <param name="/robot_command/interpreter" value="$(arg interpreter)" />
   <param name="/robot_command/debug" value="$(arg debug)" />
@@ -12,5 +13,15 @@
       name="interpreter_node"
       output="screen"
       required="true"
+      />
+  <node
+      if="$(arg toolpath_preview)"
+      pkg="robot_command"
+      type="toolpath_preview_node"
+      name="toolpath_preview"
+      output="screen"
+      required="false"
+      respawn="true"
+      respawn_delay="2"
       />
 </launch>

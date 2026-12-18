@@ -1,5 +1,5 @@
 component ppi "dual cascaded pid with feedforward and dynamic integrator clamping";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin in float pos_ff "position feedforward";
 pin out float pos_cmd "position command";

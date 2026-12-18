@@ -20,7 +20,6 @@
   <exec_depend>python3-aiohttp</exec_depend>
   <exec_depend>python3-aiodocker</exec_depend>
   <exec_depend>pp_account</exec_depend>
-  <exec_depend>gr60_gripper</exec_depend>
 
   <build_export_depend>rospy</build_export_depend>
 

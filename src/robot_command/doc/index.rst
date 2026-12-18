@@ -189,6 +189,13 @@ saving and executing such trajectories.
     execute_trajectory(trajectory)
     save_trajectory('test2.csv', trajectory)
 
+G-code Toolpaths
+^^^^^^^^^^^^^^^^
+The robot can follow a toolpath from a G-code file, for example one posted by a CAM system for a
+3-axis mill. The file is planned into smooth joint trajectories before the robot moves.
+
+.. autofunction:: robot_command.rpl.run_gcode
+
 Glossary of Move Errors
 ^^^^^^^^^^^^^^^^^^^^^^^
 Move commands typically fails due to two major reasons, either during planning

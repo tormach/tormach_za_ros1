@@ -19,7 +19,7 @@ PathPilotButton {
     id: exitPopup
 
     PathPilotLabel {
-      text: qsTr("E-stop the robot before proceeding.<br><br>Click OK to shut down the control computer.")
+      text: qsTr("E-stop the robot before proceeding.<br><br>Click OK to close the PathPilot user interface.")
       horizontalAlignment: Text.AlignLeft
       font.family: Fonts.font2
       font.pixelSize: Fonts.exitButton.size2

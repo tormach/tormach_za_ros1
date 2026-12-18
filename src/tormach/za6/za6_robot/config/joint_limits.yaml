@@ -15,13 +15,13 @@ joint_limits:
     max_acceleration: 12
   joint_4:
     has_acceleration_limits: true
-    max_acceleration: 10
+    max_acceleration: 40
   joint_5:
     has_acceleration_limits: true
-    max_acceleration: 12
+    max_acceleration: 48
   joint_6:
     has_acceleration_limits: true
-    max_acceleration: 20
+    max_acceleration: 80
   tcp_lin:
     has_velocity_limits: true
     max_velocity: 1.5

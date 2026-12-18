@@ -1,4 +1,6 @@
-from typing import Union, Tuple
+from typing import Optional, Tuple, Union
+
+from pint import Quantity
 
 import rospy
 
@@ -21,6 +23,7 @@ class MoveJ(AsyncCommand, MoveCommand):
         v: float = None,
         probe: int = 0,
         velocity_scale: float = 1.0,
+        blend: Optional[Union[float, Quantity]] = None,
     ):
         """
 
@@ -37,6 +40,11 @@ class MoveJ(AsyncCommand, MoveCommand):
             Probe mode 5: like mode 4 but does not raise an error if move completes without falling edge
             Probe mode 6: "retract" mode, ignore falling edges and allow motion while probe signal is active, but raise ProbeUnexpectedContactError if a rising edge is seen
 
+        :param blend: blend radius in program units at the END of this move: the robot rounds
+            the corner into the next move within this distance of the target instead of stopping
+            there (0 or not given: stop at the target). The next statement must be a move for the
+            corner to be blended; otherwise the robot stops and a warning names the line. Needs the
+            tormach_planner.
         :return: tuple of probe results (for probing mode 2,3,4,5) or None:
             (probe contact type (0 = no contact, 1 = rising, 2 = falling),
             time of probe contact,
@@ -68,9 +76,11 @@ class MoveJ(AsyncCommand, MoveCommand):
         self.target = self._check_target(target)
         self.velocity_scale, _, _ = self._check_vel_accel_params(velocity_scale)
         self._probe_mode = probe
+        self.blend = self._check_blend(blend, None, probe)
+        self.line = self._program_line()
 
     def is_similar(self, other):
-        return other.name == 'movej'
+        return self._joins_tormach_sequence(other) or other.name == 'movej'
 
     def execute(
         self, sequence=None, last=False
@@ -89,23 +99,42 @@ class MoveJ(AsyncCommand, MoveCommand):
         else:
             target = target.to_ros_units(self._config.angular_unit).to_list()
 
-        if sequence is not None:
-            sequence.append(
-                self._moveit.create_sequence_item(
-                    target, **self._moveit.PTP_MOVE_PLANNER
-                )
-            )
-
-        plan = None
         self._update_vel_accel(
             accel_scale=1.0,
             velocity_scale=self.velocity_scale,
             use_feedrate=False,
         )
         if sequence is not None:
+            try:
+                sequence.append(
+                    self._sequence_entry(
+                        self._moveit.create_sequence_item(
+                            target, **self._moveit.PTP_MOVE_PLANNER
+                        ),
+                        'joint',
+                        target,
+                    )
+                )
+            except ValueError as e:
+                if not self._use_tormach_planner():
+                    raise
+                # a p[] target without an IK solution: the sequence (a blended run) is planned at
+                # the statement that ends it, so the error names this move's line
+                from ..tormach_planner import ros_glue
+
+                raise ValueError(
+                    f'{ros_glue.line_name(self.line, "joint")}: {e}'
+                ) from e
+
+        plan = None
+        if sequence is not None:
             if last:
                 self._moveit.blend_radius = self._config.blend_radius
                 plan = self._plan_sequence(sequence)
+        elif self._use_tormach_planner():
+            if isinstance(target, Pose):
+                target = self._moveit.movej_pose_to_joints(target)
+            plan = self._plan_tormach('joint', target)
         else:
             plan = self._plan_and_wait(target, self._moveit.PTP_MOVE_PLANNER)
         if plan:

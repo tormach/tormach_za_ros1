@@ -46,8 +46,13 @@ class ExecuteTrajectory(Command, MoveCommand):
         self.velocity_scale = velocity_scale
         self.retime = retime
 
-    def execute(self) -> None:
+    def execute(self, at_start=None) -> None:
+        """Move to the trajectory's start with a joint move, then run it. at_start: called in
+        between, with the robot at rest at the start (run_gcode switches outputs there).
+        """
         self._move_to_start_point()
+        if at_start is not None:
+            at_start()
         self._execute_trajectory()
 
     def _move_to_start_point(self):
@@ -66,6 +71,9 @@ class ExecuteTrajectory(Command, MoveCommand):
                         self._final_accel_scale,
                         self._final_velocity_scale,
                     )
+                elif self._use_tormach_planner():
+                    # as movej: within the joint velocity and acceleration limits
+                    plan = self._plan_tormach('joint', list(target))
                 else:
                     plan = self._plan_and_wait(
                         target, self._moveit.PTP_MOVE_PLANNER
@@ -91,8 +99,8 @@ class ExecuteTrajectory(Command, MoveCommand):
                     if first_run:
                         plan = self._moveit.retime_trajectory(
                             plan,
-                            self._final_accel_scale,
-                            self._final_velocity_scale,
+                            velocity_scaling_factor=self._final_velocity_scale,
+                            acceleration_scaling_factor=self._final_accel_scale,
                         )
                         first_run = False
                     else:

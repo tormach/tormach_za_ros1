@@ -6,7 +6,7 @@
     PathPilot Robot UI
   </description>
   <maintainer email="alexander@roessler.systems">Alexander Rössler</maintainer>
-  <license>TODO</license>
+  <license>BSD-3-Clause</license>
 
   <url>TODO</url>
   <author>Alexander Rössler</author>
@@ -16,6 +16,7 @@
   <depend>pathpilot_lib</depend>
   <depend>robot_common</depend>
   <depend>rospy</depend>
+  <depend>std_srvs</depend>
   <depend>mesa-utils</depend>
   <depend>python3-pyside6</depend>
   <depend>python-inotify-simple-pip</depend>

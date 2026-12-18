@@ -175,10 +175,14 @@ void JointsToPose::toolFrameCB(const std_msgs::StringConstPtr& msg)
 
 void JointsToPose::publishPoses()
 {
-  const auto pose =
-      getRobotPose(joint_state_.position, tool_frame_id_, planning_frame_id_);
-  const auto world_pose =
-      getRobotPose(joint_state_.position, tool_frame_id_, "");
+  geometry_msgs::Pose pose;
+  geometry_msgs::Pose world_pose;
+  if (!getRobotPose(joint_state_.position, tool_frame_id_, planning_frame_id_,
+                    pose) ||
+      !getRobotPose(joint_state_.position, tool_frame_id_, "", world_pose))
+  {
+    return;
+  }
 
   geometry_msgs::PoseStamped pose_stamped;
   pose_stamped.header.stamp = joint_state_.header.stamp;
@@ -201,18 +205,40 @@ bool JointsToPose::getPoseCB(cartesian_state_msgs::GetPoseRequest& request,
       return false;
     }
   }
-  const auto pose = getRobotPose(request.joint_state.position,
-                                 request.tool_frame_id, request.base_frame_id);
-  response.pose = pose;
+  if (!getRobotPose(request.joint_state.position, request.tool_frame_id,
+                    request.base_frame_id, response.pose))
+  {
+    return false;
+  }
   response.success = true;
   return true;
 }
 
-geometry_msgs::Pose JointsToPose::getRobotPose(
-    const std::vector<double>& position, const std::string& tool_frame,
-    const std::string& base_frame)
+bool JointsToPose::getRobotPose(const std::vector<double>& position,
+                                const std::string& tool_frame,
+                                const std::string& base_frame,
+                                geometry_msgs::Pose& pose)
 {
-  robot_state_->setJointGroupPositions(parameters_.move_group_name, position);
+  // RobotState::setJointGroupPositions() copies one value per group variable
+  // from the vector without checking its size, so an empty or short vector
+  // (e.g. a request before the first joint state arrives) crashes the node.
+  const moveit::core::JointModelGroup* group =
+      robot_state_->getJointModelGroup(parameters_.move_group_name);
+  if (!group)
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "Unknown move group '"
+                                     << parameters_.move_group_name << "'");
+    return false;
+  }
+  if (position.size() != group->getVariableCount())
+  {
+    ROS_ERROR_STREAM_THROTTLE(5, "Cannot compute the robot pose: got "
+                                     << position.size()
+                                     << " joint values, expected "
+                                     << group->getVariableCount());
+    return false;
+  }
+  robot_state_->setJointGroupPositions(group, position);
   const Eigen::Affine3d& link_pose =
       robot_state_->getGlobalLinkTransform(parameters_.target_link_name);
 
@@ -251,7 +277,6 @@ geometry_msgs::Pose JointsToPose::getRobotPose(
 
   tf::Vector3 cartesian_position = pose_transform.getOrigin();
   tf::Quaternion link_orientation = pose_transform.getRotation();
-  geometry_msgs::Pose pose;
   pose.position.x = cartesian_position.getX();
   pose.position.y = cartesian_position.getY();
   pose.position.z = cartesian_position.getZ();
@@ -260,7 +285,7 @@ geometry_msgs::Pose JointsToPose::getRobotPose(
   pose.orientation.y = link_orientation.getY();
   pose.orientation.z = link_orientation.getZ();
 
-  return pose;
+  return true;
 }
 
 bool JointsToPose::getCurrentPoseCB(
@@ -268,8 +293,17 @@ bool JointsToPose::getCurrentPoseCB(
     cartesian_state_msgs::GetCurrentPoseResponse& response)
 {
   std::lock_guard<std::mutex> lock(update_mutex_);
-  response.pose.pose = getRobotPose(
-      joint_state_.position, request.tool_frame_id, request.base_frame_id);
+  if (!has_joint_state_)
+  {
+    ROS_INFO_THROTTLE(5, "Current pose requested before the first joint state "
+                         "was received");
+    return false;
+  }
+  if (!getRobotPose(joint_state_.position, request.tool_frame_id,
+                    request.base_frame_id, response.pose.pose))
+  {
+    return false;
+  }
   response.pose.header.stamp = joint_state_.header.stamp;
   response.pose.header.frame_id = planning_frame_id_;
   return true;

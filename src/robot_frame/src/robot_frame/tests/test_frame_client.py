@@ -90,3 +90,78 @@ def test_broken_frames_are_ignored(client):
     frames = client.frames
 
     assert len(frames) == 1
+
+
+class _FakeStore:
+    """The config server: set/get/delete by '/'-separated key, as redis_store's ConfigClient."""
+
+    def __init__(self):
+        self.data = {}
+
+    def set_param(self, key, value):
+        ns, name = key.split('/', 1)
+        self.data.setdefault(ns, {})[name] = value
+
+    def delete_param(self, key):
+        ns, name = key.split('/', 1)
+        self.data.get(ns, {}).pop(name, None)
+
+    def get_param(self, key):
+        return self.data.get(key)
+
+
+@pytest.fixture
+def subscribed_client():
+    patch_rospy()
+    from robot_frame import FrameClient
+
+    client = FrameClient('test_frames', subscribe=True)
+    client._config = _FakeStore()
+    client._update_frames()
+    return client
+
+
+POSE = [0.1, 0.2, 0.3, 0.0, 0.0, 0.5]
+
+
+def test_a_set_frame_is_seen_at_once_without_the_update_notice(
+    subscribed_client,
+):
+    """set_user_frame then change_user_frame: the frame must exist before the config server's
+    update notice arrives."""
+    subscribed_client.set_frame(name='fixture', pose=POSE)
+
+    assert 'fixture' in subscribed_client.frames
+    assert subscribed_client.frames['fixture']['pose'] == POSE
+
+
+def test_a_deleted_frame_is_gone_at_once(subscribed_client):
+    subscribed_client._config.set_param('test_frames/fixture', {'pose': POSE})
+    subscribed_client._update_frames()  # the frame existed before
+
+    subscribed_client.delete_frame(name='fixture')
+
+    assert 'fixture' not in subscribed_client.frames
+
+
+def test_reloading_frames_never_empties_the_dict_a_reader_holds(
+    subscribed_client,
+):
+    """The update notice reloads the frames on another thread: a reader must never see the
+    frames half loaded (empty)."""
+    subscribed_client.set_frame(name='fixture', pose=POSE)
+    held = subscribed_client.frames
+    seen_while_loading = []
+
+    class Watched(dict):
+        def items(self):
+            seen_while_loading.append(len(held))
+            return super().items()
+
+    store = subscribed_client._config
+    store.data['test_frames'] = Watched(store.data['test_frames'])
+
+    subscribed_client._update_frames()
+
+    assert seen_while_loading == [1]
+    assert 'fixture' in subscribed_client.frames

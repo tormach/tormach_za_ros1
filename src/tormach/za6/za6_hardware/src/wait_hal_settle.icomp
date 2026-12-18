@@ -1,5 +1,5 @@
 component wait_hal_settle """Wait for a number of HAL cycles""";
-license "Tormach internal license";
+license "BSD-3-Clause";
 
 pin io u32 wait_cycles=0;
 

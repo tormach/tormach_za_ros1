@@ -155,8 +155,8 @@ RUN --mount=type=cache,target=/var/cache/apt,id=ros_custom \
 # This stage computes a final build dependency list for the packages
 # in this repo
 #
-# Since it copies src/ into the image, this leaks Tormach's
-# proprietary sources, so this stage is an out-of-band build stage
+# Since it copies src/ into the image, this stage is an out-of-band
+# build stage, so the sources don't end up in the final image layers
 
 FROM ros_custom as ros_d_common_build
 
@@ -241,8 +241,8 @@ RUN ros_d_common/6-udev-setup.sh
 #
 # This temporary stage builds the packages from this repo
 #
-# Since it copies src/ into the image, this leaks Tormach's
-# proprietary sources, so this stage is an out-of-band build stage
+# Since it copies src/ into the image, this stage is an out-of-band
+# build stage, so the sources don't end up in the final image layers
 
 FROM ros_d_common AS ros_dist_build
 COPY src/ /root/ros_catkin_ws/src/
