@@ -122,8 +122,6 @@ install_cloudsmith_repo() {
 # built from source (`src_build` stages in the Dockerfile)
 # - Machinekit-HAL runtime dependencies not in Ubuntu (python3-avahi)
 install_cloudsmith_repo machinekit machinekit A9B6D8B4BD8321F3
-# - ros-noetic-redis-store-msgs
-install_cloudsmith_repo zultron hal_ros_control 8125ECEB39CC37B9
 
 apt-get update
 

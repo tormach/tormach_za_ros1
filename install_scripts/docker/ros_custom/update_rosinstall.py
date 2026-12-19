@@ -132,6 +132,16 @@ class RosinstallUpdater:
                 ),
                 status='maintained',
             ),
+            redis_store_msgs=dict(
+                # Not released in ROS Noetic
+                source=dict(
+                    test_pull_requests=True,
+                    type='git',
+                    url='https://github.com/tormach/redis_store_msgs.git',
+                    version='5db9945ad7d371426f02ddd6529c20fde15eebb1',
+                ),
+                status='maintained',
+            ),
             hal_ros_control=dict(
                 # includes rob-603-dynamic-velocity-scale feature
                 # includes rob-937 velocity scale cap at safety input trip
