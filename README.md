@@ -30,13 +30,12 @@ unsupported, to install these requirements on a PC, most easily:
 - OS:  Debian Bullseye
 - RT kernel:  `linux-image-rt` and `linux-headers-rt` packages
 - Docker:  [official packages][2]
-- EtherCAT master:  [APT package repository][4]
-  - The Tormach EtherCAT master contains some customizations; see also
-    the [git repo][3]
+- EtherCAT master:  build the Tormach fork from the [git repo][3]
+  (contains some customizations); the `etherlabmaster_build` stage in
+  `install_scripts/docker/Dockerfile` shows how
 
 [2]:  https://docs.docker.com/engine/install/
-[3]:  https://github.com/zultron/etherlabmaster/
-[4]:  https://cloudsmith.io/~zultron/repos/etherlabmaster/
+[3]:  https://github.com/tormach/etherlabmaster/
 
 ## Build the Docker image
 
