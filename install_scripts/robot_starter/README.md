@@ -1,7 +1,7 @@
 # Tormach PathPilot Robot Starter
 [_metadata_:author]:-  "Jakub Fišer <jakub DOT fiser AT eryaf DOT com>"
 [_metadata_:description]:- "Robot Starter package README"
-[_metadata_:url-repo]:- "https://bitbucket.org/tormachinc/ros"
+[_metadata_:url-repo]:- "https://github.com/tormach/tormach_za_ros1"
 
 Tormach PathPilot Robot Starter package should include all tools and dependencies for starting the PathPilot Robot Launcher.
 
