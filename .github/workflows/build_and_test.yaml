@@ -86,7 +86,7 @@ jobs:
 
     - name: Set up cache
       # uses: actions/cache@v4
-      uses: zultron/ghactions_cache@v4.2.3.1
+      uses: tormach/ghactions_cache@ee0890916eed35261aa3be9ab4ec825d6a9e96a0  # v4.2.3.1
       id: cache
       with:
         path: |
@@ -101,7 +101,7 @@ jobs:
 
     - name: Inject cache mount contents into Docker
       # uses: reproducible-containers/buildkit-cache-dance@v3.2.0
-      uses: zultron/buildkit-cache-dance@v3.2.8
+      uses: tormach/buildkit-cache-dance@bb746ae8e58be4db4453403b6f71328459c441fb  # v3.2.8
       with:
         builder: ${{ steps.setup-buildx.outputs.name }}
         # Cache apt & ccache even from failed builds
