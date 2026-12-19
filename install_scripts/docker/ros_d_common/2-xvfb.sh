@@ -19,9 +19,10 @@ mkdir -p \
 cp supervisord.conf /etc/pathpilot/
 
 # Install py3-compatible supervisor_stdout
-git clone https://github.com/zultron/supervisor-stdout
+git clone https://github.com/tormach/supervisor-stdout
 (
     cd supervisor-stdout
+    git checkout 76084c12f4ee2aecc8852ea445c2d914048a87a5
     python3 setup.py install
 )
 rm -rf supervisor-stdout
