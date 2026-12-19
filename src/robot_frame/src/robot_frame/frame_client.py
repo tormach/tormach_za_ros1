@@ -235,6 +235,7 @@ class FrameClient:
                 self._config.delete_param(f'{self._namespace}/{name}')
                 if name == self._current_active_frame():
                     self.change_frame('')
+        self._refresh_after_write()
 
     def update_frame(self, name, temporary=False):
         self._update_frame_srv(
