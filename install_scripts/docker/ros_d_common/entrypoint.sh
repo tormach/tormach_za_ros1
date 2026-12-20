@@ -424,7 +424,8 @@ ethercat_sync_failed_dialog() {
     # The robot cannot run on the host's EtherCAT master.  Tell the
     # user in plain words and offer the one fix that always works: a restart.
     local reason="$1" answer
-    answer=$(sudo -u "$USER" -E env DISPLAY="${DISPLAY:-:0}" QT_API= python3 - "$reason" <<'PYEOF' 2>/dev/null
+    answer=$(
+        sudo -u "$USER" -E env DISPLAY="${DISPLAY:-:0}" QT_API= python3 - "$reason" <<'PYEOF' 2>/dev/null
 import sys
 from PyQt5.QtWidgets import QApplication, QMessageBox
 app = QApplication(sys.argv[:1])
@@ -441,7 +442,7 @@ box.setDefaultButton(restart)
 box.exec_()
 print("restart" if box.clickedButton() is restart else "close")
 PYEOF
-)
+    )
     log_error "EtherCAT: user chose '${answer:-no answer}'"
     if [[ "$answer" == "restart" ]]; then
         log_warning "EtherCAT: restarting the computer"

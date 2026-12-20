@@ -1024,9 +1024,7 @@ class ROSPointCloudProcessor:
 
         # Transform pointcloud to world frame
         # Current pose; copy the deque, since pose_callback appends concurrently
-        pose = self.interpolate_pose(
-            rospy.Time.now(), list(self.recent_poses)
-        )
+        pose = self.interpolate_pose(rospy.Time.now(), list(self.recent_poses))
         if pose is None:
             rospy.logwarn("Failed to interpolate pose")
             return FindHighestLidarZResponse(0.0, False)

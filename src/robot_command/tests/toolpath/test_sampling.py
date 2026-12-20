@@ -67,7 +67,10 @@ class SamplingTests(unittest.TestCase):
             return q[0], 0, 0
 
         chunk = trajectory_chunk(
-            tr, fk, chunk_id='dense', interval_s=0.02,
+            tr,
+            fk,
+            chunk_id='dense',
+            interval_s=0.02,
             include_knots=False,
         )
         self.assertLessEqual(len(samples), 52)

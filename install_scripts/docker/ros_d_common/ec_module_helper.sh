@@ -14,7 +14,11 @@
 # container's name/ID) or on the host:  EC_SYNC_IMAGE=<image> ec_module_helper.sh restore
 set -uo pipefail
 ACTION=${1:-sync}
-case "$ACTION" in sync|restore|restore-if-needed|status|watch) ;; *) echo "usage: $0 [sync|restore|restore-if-needed|status|watch]" >&2; exit 1;; esac
+case "$ACTION" in sync | restore | restore-if-needed | status | watch) ;; *)
+    echo "usage: $0 [sync|restore|restore-if-needed|status|watch]" >&2
+    exit 1
+    ;;
+esac
 
 self_image() {
     local id
@@ -24,12 +28,15 @@ self_image() {
     return 1
 }
 IMG=${EC_SYNC_IMAGE:-$(self_image)} ||
-    { echo "ec_module_helper: cannot find this container's image; set EC_SYNC_IMAGE" >&2; exit 1; }
+    {
+        echo "ec_module_helper: cannot find this container's image; set EC_SYNC_IMAGE" >&2
+        exit 1
+    }
 
 MOUNTS=(--mount type=bind,source=/dev,target=/dev
-        --mount type=bind,source=/lib/modules,target=/lib/modules,readonly
-        --mount type=bind,source=/etc/default/ethercat,target=/host/etc/default/ethercat,readonly
-        --mount type=bind,source=/var/run/dbus/system_bus_socket,target=/var/run/dbus/system_bus_socket)
+    --mount type=bind,source=/lib/modules,target=/lib/modules,readonly
+    --mount type=bind,source=/etc/default/ethercat,target=/host/etc/default/ethercat,readonly
+    --mount type=bind,source=/var/run/dbus/system_bus_socket,target=/var/run/dbus/system_bus_socket)
 
 if [ "$ACTION" = watch ]; then
     # Start a detached watcher that restores the host master when THIS

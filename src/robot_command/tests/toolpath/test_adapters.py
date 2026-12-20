@@ -129,7 +129,9 @@ class AdapterTests(unittest.TestCase):
 
     def test_rviz_conditional_motion_has_its_own_green(self):
         chunk = dict(
-            id='after-gcode', motion_kind='movej', quality='conditional',
+            id='after-gcode',
+            motion_kind='movej',
+            quality='conditional',
             points_xyz=[0, 0, 0, 1, 0, 0],
         )
         specs = marker_specs(make_document([chunk], 'conditional'))

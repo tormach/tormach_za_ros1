@@ -32,17 +32,21 @@ def main():
 
     assert program.complete, program.diagnostics
     assert [move.kind for move in program.moves] == [
-        'movej', 'run_gcode', 'movej'
+        'movej',
+        'run_gcode',
+        'movej',
     ]
     assert program.moves[1].parameters == {'path': 'part.nc'}
     assert program.moves[1].user_frame == 'table'
 
 
 def test_dynamic_gcode_path_has_actionable_notice():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     run_gcode(part_name())
-''')
+'''
+    )
 
     assert not program.complete
     assert program.diagnostics[0]['message'] == (
@@ -52,37 +56,41 @@ def main():
 
 def test_gcode_preview_draws_feeds_rapids_and_arcs_in_program_units(tmp_path):
     path = tmp_path / 'part.nc'
-    path.write_text('''G21 G90
+    path.write_text(
+        '''G21 G90
 G0 X0 Y0 Z0
 G1 X10 Y0 Z0 F100
 G2 X10 Y10 I0 J5 F100
-''')
+'''
+    )
     source = 'def main():\n    run_gcode("part.nc")\n'
     move = parse_simple_program(source, str(tmp_path / 'part.py')).moves[0]
     node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
 
-    chunks, first, last = node._gcode_chunks(
-        move, str(tmp_path / 'part.py'), 0
-    )
+    chunks, first, last = node._gcode_chunks(move, str(tmp_path / 'part.py'), 0)
 
     assert first == pytest.approx((0, 0, 0))
     assert last == pytest.approx((0.01, 0.01, 0))
     assert chunks[0]['motion_kind'] == 'movel'
     assert len(chunks[0]['points_xyz']) > 9  # arc is tessellated
 
-    path.write_text('''G20 G90
+    path.write_text(
+        '''G20 G90
 G0 X0 Y0 Z0
 G1 X1 Y0 Z0 F10
-''')
+'''
+    )
     chunks, _, last = node._gcode_chunks(move, str(tmp_path / 'part.py'), 0)
     assert last == pytest.approx((0.0254, 0, 0))
 
 
 def test_gcode_preview_uses_frame_defined_in_program(tmp_path):
-    (tmp_path / 'part.nc').write_text('''G21 G90
+    (tmp_path / 'part.nc').write_text(
+        '''G21 G90
 G0 X0 Y0 Z0
 G1 X10 Y0 Z0 F100
-''')
+'''
+    )
     source = '''
 set_units("mm", "deg")
 def main():
@@ -102,10 +110,12 @@ def main():
 
 
 def test_gcode_parse_error_names_gcode_file(tmp_path):
-    (tmp_path / 'bad.nc').write_text('''G21 G90
+    (tmp_path / 'bad.nc').write_text(
+        '''G21 G90
 G0 X0 Y0 Z0
 G2 X10 Y10 F100
-''')
+'''
+    )
     move = parse_simple_program(
         'def main():\n    run_gcode("bad.nc")\n',
         str(tmp_path / 'part.py'),
@@ -119,16 +129,20 @@ G2 X10 Y10 F100
 def test_generation_continues_after_gcode_with_unverified_connector(
     tmp_path, monkeypatch
 ):
-    (tmp_path / 'part.nc').write_text('''G21 G90
+    (tmp_path / 'part.nc').write_text(
+        '''G21 G90
 G0 X0 Y0 Z0
 G1 X10 Y0 Z0 F100
-''')
+'''
+    )
     source = '''def main():
     run_gcode("part.nc")
     movej(j[0, 0, 0, 0, 0, 0])
     exit()
 '''
-    monkeypatch.setattr(module.rospy, 'get_param', lambda name, default: default)
+    monkeypatch.setattr(
+        module.rospy, 'get_param', lambda name, default: default
+    )
     node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
     node._lock = Lock()
     node._trace_lock = Lock()

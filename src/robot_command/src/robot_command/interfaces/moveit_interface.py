@@ -461,7 +461,11 @@ class MoveItInterface:
         also where it only logged an error and returned no joints, or the current ones: a solution
         counts when it has a value per joint and its FK is the target pose."""
         joints, success = self._movej_handler.call_movej_ik_server(target)
-        if not success or joints is None or len(joints) != len(self.joint_names):
+        if (
+            not success
+            or joints is None
+            or len(joints) != len(self.joint_names)
+        ):
             raise ValueError(
                 "Failed to find IK solution for movej() with p[] target"
             )

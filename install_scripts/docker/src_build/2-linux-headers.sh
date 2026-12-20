@@ -10,9 +10,10 @@
 
 : "${KERNEL_RELEASE:?}" # e.g. 5.10.41-rt42
 KERNEL_FILES=$(dirname "$0")/kernel
-KVER=${KERNEL_RELEASE%-rt*}   # 5.10.41
-KMAJ=${KVER%%.*}              # 5
-KMIN=${KVER#*.}; KMIN=${KMIN%%.*} # 10
+KVER=${KERNEL_RELEASE%-rt*} # 5.10.41
+KMAJ=${KVER%%.*}            # 5
+KMIN=${KVER#*.}
+KMIN=${KMIN%%.*} # 10
 SRC=/usr/src/linux-${KERNEL_RELEASE}-src
 DEST=/usr/src/linux-headers-${KERNEL_RELEASE}
 

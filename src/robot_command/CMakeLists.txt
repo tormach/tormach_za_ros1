@@ -78,10 +78,9 @@ add_custom_target(
 
 # Mark executable scripts (Python etc.) for installation
 # in contrast to setup.py, you can choose the destination
-install(
-  PROGRAMS scripts/interpreter_node scripts/worker_node
-           scripts/toolpath_preview_node
-  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
+install(PROGRAMS scripts/interpreter_node scripts/worker_node
+                 scripts/toolpath_preview_node
+        DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
 # Install other files
 install(DIRECTORY launch DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

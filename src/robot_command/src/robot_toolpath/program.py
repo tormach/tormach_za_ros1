@@ -41,21 +41,45 @@ _BINARY_OPS = {
     ast.Div: operator.truediv,
 }
 _NON_MOTION_CALLS = {
-    'set_digital_out', 'actuate_gripper', 'set_machine_frame',
-    'sleep', 'sync', 'pause', 'notify', 'input',
-    'get_digital_in', 'get_gripper_position', 'get_joint_values',
-    'get_pose', 'get_pathpilot_state', 'get_user_frame',
-    'get_active_user_frame', 'list_user_frames', 'get_tool_frame',
-    'get_active_tool_frame', 'list_tool_frames', 'get_units',
-    'get_global_waypoint', 'get_param', 'to_local_pose',
-    'set_global_waypoint', 'set_param', 'delete_param',
+    'set_digital_out',
+    'actuate_gripper',
+    'set_machine_frame',
+    'sleep',
+    'sync',
+    'pause',
+    'notify',
+    'input',
+    'get_digital_in',
+    'get_gripper_position',
+    'get_joint_values',
+    'get_pose',
+    'get_pathpilot_state',
+    'get_user_frame',
+    'get_active_user_frame',
+    'list_user_frames',
+    'get_tool_frame',
+    'get_active_tool_frame',
+    'list_tool_frames',
+    'get_units',
+    'get_global_waypoint',
+    'get_param',
+    'to_local_pose',
+    'set_global_waypoint',
+    'set_param',
+    'delete_param',
     'load_trajectory',
 }
 _MAX_EXPANDED_STATEMENTS = 5000
 _MAX_PREVIEW_MOVES = 500
 _RUN_GCODE_ARGS = (
-    'path', 'feed_scale', 'rapid_velocity', 'spin', 'smoothing',
-    'blend_tolerance', 'spin_range', 'tool_output',
+    'path',
+    'feed_scale',
+    'rapid_velocity',
+    'spin',
+    'smoothing',
+    'blend_tolerance',
+    'spin_range',
+    'tool_output',
 )
 
 
@@ -208,8 +232,10 @@ def _target(node, constants=None):
         and node.func.id in ('Pose', 'p', 'Joints', 'j')
     ):
         pose = node.func.id in ('Pose', 'p')
-        names = ('x', 'y', 'z', 'a', 'b', 'c', 'frame') if pose else (
-            'j1', 'j2', 'j3', 'j4', 'j5', 'j6'
+        names = (
+            ('x', 'y', 'z', 'a', 'b', 'c', 'frame')
+            if pose
+            else ('j1', 'j2', 'j3', 'j4', 'j5', 'j6')
         )
         if len(node.args) > len(names) or (
             node.func.id in ('p', 'j') and node.args and len(node.args) < 6
@@ -221,7 +247,10 @@ def _target(node, constants=None):
         for name, arg in zip(names, node.args):
             values[name] = arg
         for keyword in node.keywords:
-            if keyword.arg not in names or keyword.arg in names[:len(node.args)]:
+            if (
+                keyword.arg not in names
+                or keyword.arg in names[: len(node.args)]
+            ):
                 raise ProgramSubsetError('unsupported waypoint argument')
             values[keyword.arg] = keyword.value
         frame = values.get('frame', '')
@@ -361,17 +390,20 @@ def parse_simple_program(
                     waypoints.pop(name, None)
                 except ProgramSubsetError:
                     if isinstance(statement.value, ast.Subscript):
-                        diagnostics.append(_diagnostic(
-                            filename, statement, str(target_error)
-                        ))
+                        diagnostics.append(
+                            _diagnostic(filename, statement, str(target_error))
+                        )
                     elif any(
                         isinstance(node, ast.Call)
                         for node in ast.walk(statement.value)
                     ):
-                        diagnostics.append(_diagnostic(
-                            filename, statement,
-                            'unsupported top-level assignment may affect preview',
-                        ))
+                        diagnostics.append(
+                            _diagnostic(
+                                filename,
+                                statement,
+                                'unsupported top-level assignment may affect preview',
+                            )
+                        )
                     constants.pop(name, None)
                     waypoints.pop(name, None)
             continue
@@ -433,9 +465,9 @@ def parse_simple_program(
         target.id
         for statement in ast.walk(main)
         for target in (
-            statement.targets if isinstance(statement, ast.Assign)
-            else (statement.target,) if isinstance(statement, ast.For)
-            else ()
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else (statement.target,) if isinstance(statement, ast.For) else ()
         )
         if isinstance(target, ast.Name)
     }
@@ -454,7 +486,8 @@ def parse_simple_program(
     def scaled(target):
         scales = (
             (linear_scale,) * 3 + (angular_scale,) * 3
-            if target.kind == 'pose' else (angular_scale,) * 6
+            if target.kind == 'pose'
+            else (angular_scale,) * 6
         )
         return ProgramTarget(
             target.kind,
@@ -486,8 +519,10 @@ def parse_simple_program(
             if len(call.args) != 1 or call.keywords:
                 raise ProgramSubsetError(f'{command} requires one frame name')
             name = frame_name(call.args[0])
-            if name and name in frame_poses[frame_kind] and (
-                frame_poses[frame_kind][name] is None
+            if (
+                name
+                and name in frame_poses[frame_kind]
+                and (frame_poses[frame_kind][name] is None)
             ):
                 raise ProgramSubsetError(f'frame {name!r} was cleared')
             active_frames[frame_kind] = name
@@ -559,8 +594,12 @@ def parse_simple_program(
                     or statement.orelse
                     or not 1 <= len(statement.iter.args) <= 3
                 ):
-                    raise ProgramSubsetError('only bounded range() loops are supported')
-                bounds = [_number(arg, constants) for arg in statement.iter.args]
+                    raise ProgramSubsetError(
+                        'only bounded range() loops are supported'
+                    )
+                bounds = [
+                    _number(arg, constants) for arg in statement.iter.args
+                ]
                 if any(not value.is_integer() for value in bounds):
                     raise ProgramSubsetError('range() bounds must be integers')
                 values = range(*map(int, bounds))
@@ -568,7 +607,9 @@ def parse_simple_program(
                     len(statements) + len(values) * (len(statement.body) + 1)
                     > _MAX_EXPANDED_STATEMENTS
                 ):
-                    raise ProgramSubsetError('preview loop expansion is too large')
+                    raise ProgramSubsetError(
+                        'preview loop expansion is too large'
+                    )
                 expanded = []
                 for value in values:
                     expanded.append((statement.target.id, float(value)))
@@ -658,9 +699,12 @@ def parse_simple_program(
             isinstance(statement, ast.Expr)
             and isinstance(statement.value, ast.Call)
             and isinstance(statement.value.func, ast.Name)
-            and statement.value.func.id in (
-                'set_user_frame', 'change_user_frame',
-                'set_tool_frame', 'change_tool_frame',
+            and statement.value.func.id
+            in (
+                'set_user_frame',
+                'change_user_frame',
+                'set_tool_frame',
+                'change_tool_frame',
             )
         ):
             try:
@@ -679,7 +723,8 @@ def parse_simple_program(
             call = statement.value
             try:
                 if (
-                    len(call.args) != 1 or call.keywords
+                    len(call.args) != 1
+                    or call.keywords
                     or _literal(call.args[0], constants) is not False
                 ):
                     raise ProgramSubsetError(
@@ -714,9 +759,8 @@ def parse_simple_program(
             isinstance(statement, ast.Expr)
             and isinstance(statement.value, ast.Call)
             and isinstance(statement.value.func, ast.Name)
-            and statement.value.func.id in (
-                'movej', 'movel', 'movec', 'run_gcode'
-            )
+            and statement.value.func.id
+            in ('movej', 'movel', 'movec', 'run_gcode')
         ):
             diagnostics.append(
                 _diagnostic(
@@ -732,11 +776,10 @@ def parse_simple_program(
         if kind == 'run_gcode':
             try:
                 if len(call.args) > len(_RUN_GCODE_ARGS):
-                    raise ProgramSubsetError(
-                        'run_gcode has too many arguments'
-                    )
+                    raise ProgramSubsetError('run_gcode has too many arguments')
                 path_nodes = list(call.args[:1]) + [
-                    keyword.value for keyword in call.keywords
+                    keyword.value
+                    for keyword in call.keywords
                     if keyword.arg == 'path'
                 ]
                 if len(path_nodes) != 1:
@@ -756,7 +799,7 @@ def parse_simple_program(
                 for keyword in call.keywords:
                     if (
                         keyword.arg not in _RUN_GCODE_ARGS
-                        or keyword.arg in _RUN_GCODE_ARGS[:len(call.args)]
+                        or keyword.arg in _RUN_GCODE_ARGS[: len(call.args)]
                     ):
                         raise ProgramSubsetError(
                             'unsupported run_gcode argument'
@@ -768,34 +811,47 @@ def parse_simple_program(
                 complete = False
                 break
             if len(moves) >= _MAX_PREVIEW_MOVES:
-                diagnostics.append(_diagnostic(
-                    filename, statement, 'preview move limit reached'
-                ))
+                diagnostics.append(
+                    _diagnostic(
+                        filename, statement, 'preview move limit reached'
+                    )
+                )
                 complete = False
                 break
             occurrences[statement.lineno] = (
                 occurrences.get(statement.lineno, 0) + 1
             )
-            moves.append(ProgramMove(
-                kind, ProgramTarget('gcode', ()), statement.lineno,
-                occurrences[statement.lineno],
-                parameters={'path': path},
-                user_frame=active_frames['user'],
-                tool_frame=active_frames['tool'],
-                user_frame_pose=frame_poses['user'].get(active_frames['user']),
-                tool_frame_pose=frame_poses['tool'].get(active_frames['tool']),
-            ))
+            moves.append(
+                ProgramMove(
+                    kind,
+                    ProgramTarget('gcode', ()),
+                    statement.lineno,
+                    occurrences[statement.lineno],
+                    parameters={'path': path},
+                    user_frame=active_frames['user'],
+                    tool_frame=active_frames['tool'],
+                    user_frame_pose=frame_poses['user'].get(
+                        active_frames['user']
+                    ),
+                    tool_frame_pose=frame_poses['tool'].get(
+                        active_frames['tool']
+                    ),
+                )
+            )
             if first_move_state is None:
                 first_move_state = (
-                    dict(units), dict(active_frames),
-                    moves[0].user_frame_pose, moves[0].tool_frame_pose,
+                    dict(units),
+                    dict(active_frames),
+                    moves[0].user_frame_pose,
+                    moves[0].tool_frame_pose,
                 )
             continue
         expected_targets = 2 if kind == 'movec' else 1
         if len(call.args) != expected_targets:
             diagnostics.append(
                 _diagnostic(
-                    filename, statement,
+                    filename,
+                    statement,
                     f'{kind} requires exactly {expected_targets} '
                     f'target{"s" if expected_targets == 2 else ""}',
                 )
@@ -804,8 +860,7 @@ def parse_simple_program(
             break
         try:
             targets = [resolve_target(node) for node in call.args]
-            interim, target = (targets if kind == 'movec'
-                               else (None, targets[0]))
+            interim, target = targets if kind == 'movec' else (None, targets[0])
             parameters = {}
             for keyword in call.keywords:
                 if keyword.arg is None:
@@ -830,7 +885,10 @@ def parse_simple_program(
             break
         moves.append(
             ProgramMove(
-                kind, target, statement.lineno, occurrences[statement.lineno],
+                kind,
+                target,
+                statement.lineno,
+                occurrences[statement.lineno],
                 parameters=parameters,
                 interim=interim,
                 user_frame=active_frames['user'],
@@ -839,26 +897,39 @@ def parse_simple_program(
                 tool_frame_pose=frame_poses['tool'].get(active_frames['tool']),
                 target_name=(
                     call.args[-1].id
-                    if isinstance(call.args[-1], ast.Name) else ''
+                    if isinstance(call.args[-1], ast.Name)
+                    else ''
                 ),
             )
         )
         if first_move_state is None:
             first_move_state = (
-                dict(units), dict(active_frames),
-                moves[0].user_frame_pose, moves[0].tool_frame_pose,
+                dict(units),
+                dict(active_frames),
+                moves[0].user_frame_pose,
+                moves[0].tool_frame_pose,
             )
 
-    if complete and not exited and moves and first_move_state != (
-        dict(units), dict(active_frames),
-        frame_poses['user'].get(active_frames['user']),
-        frame_poses['tool'].get(active_frames['tool']),
+    if (
+        complete
+        and not exited
+        and moves
+        and first_move_state
+        != (
+            dict(units),
+            dict(active_frames),
+            frame_poses['user'].get(active_frames['user']),
+            frame_poses['tool'].get(active_frames['tool']),
+        )
     ):
-        diagnostics.append(_diagnostic(
-            filename, main,
-            'loop iteration 2 starts with different units or frames; '
-            'loop closure is not previewed',
-        ))
+        diagnostics.append(
+            _diagnostic(
+                filename,
+                main,
+                'loop iteration 2 starts with different units or frames; '
+                'loop closure is not previewed',
+            )
+        )
         complete = False
 
     if moves and moves[0].target.kind == 'pose':

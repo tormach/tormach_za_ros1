@@ -8,7 +8,10 @@ def test_circle_examples_have_complete_static_motion_paths():
     examples = Path(__file__).parents[2] / 'examples' / 'programs' / 'basic'
     for file, expected_moves in (
         ('02_lines_in_a_circle_movel_example/lines_in_a_circle.py', 300),
-        ('03_triangles_in_a_circle_movel_example/triangles_in_a_circle.py', 200),
+        (
+            '03_triangles_in_a_circle_movel_example/triangles_in_a_circle.py',
+            200,
+        ),
     ):
         source = (examples / file).read_text()
         program = parse_simple_program(source, file)
@@ -18,14 +21,21 @@ def test_circle_examples_have_complete_static_motion_paths():
 
 def test_triangle_keeps_local_waypoint_names_for_preview_markers():
     example = (
-        Path(__file__).parents[2] / 'examples' / 'programs' / 'basic'
-        / '01_basic_triangle_movel_example' / 'triangle.py'
+        Path(__file__).parents[2]
+        / 'examples'
+        / 'programs'
+        / 'basic'
+        / '01_basic_triangle_movel_example'
+        / 'triangle.py'
     )
     program = parse_simple_program(example.read_text(), str(example))
 
     assert program.complete, program.diagnostics
     assert [move.target_name for move in program.moves] == [
-        'waypoint_1', 'waypoint_2', 'waypoint_3', 'waypoint_1',
+        'waypoint_1',
+        'waypoint_2',
+        'waypoint_3',
+        'waypoint_1',
     ]
 
 
@@ -58,7 +68,8 @@ def main():
 
 
 def test_local_waypoint_uses_units_at_move_and_frame_command():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     point = p[100, 0, 0, 0, 0, 0]
     set_units("mm", "deg")
@@ -66,72 +77,86 @@ def main():
     change_user_frame("table")
     movel(point)
     exit()
-''')
+'''
+    )
     assert program.complete, program.diagnostics
     assert program.moves[0].target.values[0] == 0.1
     assert program.moves[0].user_frame_pose.values[0] == 0.1
 
 
 def test_top_level_pose_constructor_and_shadowed_name():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 point = Pose(x=0.1)
 def main():
     movel(point)
     exit()
-''')
+'''
+    )
     assert program.complete
     assert program.moves[0].target.values[0] == 0.1
 
-    shadowed = parse_simple_program('''
+    shadowed = parse_simple_program(
+        '''
 point = p[0.1, 0, 0, 0, 0, 0]
 def main():
     movel(point)
     point = 5
-''')
+'''
+    )
     assert not shadowed.complete
     assert not shadowed.moves
 
 
 def test_probe_move_and_top_level_side_effect_do_not_draw_false_path():
-    probed = parse_simple_program('''
+    probed = parse_simple_program(
+        '''
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     movel(p[1, 0, 0, 0, 0, 0], probe=2)
-''')
+'''
+    )
     assert not probed.complete
     assert len(probed.moves) == 1
     assert 'contact' in probed.diagnostics[0]['message']
 
-    side_effect = parse_simple_program('''
+    side_effect = parse_simple_program(
+        '''
 x = movel(p[1, 0, 0, 0, 0, 0])
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
-''')
+'''
+    )
     assert not side_effect.complete
     assert not side_effect.moves
 
 
 def test_loop_closure_stops_when_units_change_between_iterations():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 set_units("mm", "deg")
 def main():
     movel(p[100, 0, 0, 0, 0, 0])
     set_units("m", "rad")
-''')
+'''
+    )
     assert not program.complete
     assert not program.loops
     assert len(program.moves) == 1
-    assert any('loop iteration 2' in item['message']
-               for item in program.diagnostics)
+    assert any(
+        'loop iteration 2' in item['message'] for item in program.diagnostics
+    )
 
 
 def test_user_constant_pi_overrides_imported_pi():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 pi = 3
 def main():
     movej(j[pi, 0, 0, 0, 0, 0])
     exit()
-''')
+'''
+    )
     assert program.complete
     assert program.moves[0].target.values[0] == 3
 
@@ -154,7 +179,8 @@ def main():
 
 
 def test_bounded_math_loop_expands_current_values_without_execution():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 set_units("mm", "deg")
 def main():
     angle = 0
@@ -163,23 +189,28 @@ def main():
         movel(p[x, 0, 0, 0, 0, 0])
         angle = angle + math.radians(90)
     exit()
-''')
+'''
+    )
 
     assert program.complete
     assert not program.loops
     assert len(program.moves) == 3
     assert [round(move.target.values[0], 3) for move in program.moves] == [
-        0.1, 0.0, -0.1,
+        0.1,
+        0.0,
+        -0.1,
     ]
 
 
 def test_unbounded_or_large_loop_keeps_a_source_located_prefix():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     for index in range(100000):
         movel(p[1, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert not program.complete
     assert len(program.moves) == 1
@@ -264,14 +295,16 @@ def main():
 
 
 def test_movec_resolves_interim_and_end_waypoints_in_ros_units():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 set_units("mm", "deg")
 via = p[100, 0, 0, 0, 0, 0]
 end = j[0, 0, 90, 0, 0, 0]
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     movec(via, end, velocity=250)
-''')
+'''
+    )
 
     assert program.complete
     arc = program.moves[1]
@@ -284,7 +317,8 @@ def main():
 
 
 def test_frame_changes_are_snapshotted_without_executing_commands():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 set_units("mm", "deg")
 def main():
     set_user_frame("table", position=p[400, 0, 0, 0, 0, 0])
@@ -295,7 +329,8 @@ def main():
     set_user_frame("table", position=p[500, 0, 0, 0, 0, 0])
     movel(p[0, 0, 0, 0, 0, 0])
     exit()
-''')
+'''
+    )
 
     assert program.complete
     first, second = program.moves
@@ -307,13 +342,15 @@ def main():
 
 
 def test_frame_cleared_in_program_cannot_be_selected_again():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     set_user_frame("table", p[0, 0, 0, 0, 0, 0])
     set_user_frame("table")
     change_user_frame("table")
     movel(p[0, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert not program.complete
     assert not program.moves
@@ -321,7 +358,8 @@ def main():
 
 
 def test_existing_frame_selection_and_non_motion_call_do_not_erase_path():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     change_user_frame("table")
     notify("Ready", warning=True)
@@ -329,7 +367,8 @@ def main():
     movej(j[0, 0, 0, 0, 0, 0])
     sleep(1)
     movel(p[0.1, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert program.complete
     assert len(program.moves) == 2
@@ -337,19 +376,22 @@ def main():
 
 
 def test_dynamic_non_motion_call_remains_an_honest_preview_boundary():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     set_digital_out("gripper", get_state())
     movel(p[0.1, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert not program.complete
     assert len(program.moves) == 1
 
 
 def test_non_motion_calls_and_unit_change_preserve_a_static_path():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     set_units("mm", "deg")
     set_machine_frame(p[0, 0, 0, 0, 0, 0])
@@ -361,33 +403,38 @@ def main():
     sync()
     movej(j[0, 0, 0, 0, 0, 0])
     movel(p[100, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert program.complete
     assert program.moves[1].target.values[0] == 0.1
 
 
 def test_runtime_query_assigned_to_waypoint_stops_preview():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     point = get_pose()
     movel(point)
-''')
+'''
+    )
 
     assert not program.complete
     assert len(program.moves) == 1
 
 
 def test_pose_and_joints_constructors_are_evaluated_as_static_waypoints():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 set_units("mm", "deg")
 def main():
     home = Joints(j2=90)
     movej(home)
     movel(Pose(x=100, y=20))
     movel(p(z=50, frame="table"))
-''')
+'''
+    )
 
     assert program.complete
     assert program.moves[0].target.values[1] == math.pi / 2
@@ -396,12 +443,14 @@ def main():
 
 
 def test_blending_stops_before_claiming_a_sequential_path():
-    program = parse_simple_program('''
+    program = parse_simple_program(
+        '''
 def main():
     movej(j[0, 0, 0, 0, 0, 0])
     set_path_blending(True, 30)
     movel(p[0.1, 0, 0, 0, 0, 0])
-''')
+'''
+    )
 
     assert not program.complete
     assert len(program.moves) == 1
@@ -446,7 +495,9 @@ def main():
 
     assert not program.complete
     assert not program.moves
-    assert 'unsupported top-level assignment' in program.diagnostics[0]['message']
+    assert (
+        'unsupported top-level assignment' in program.diagnostics[0]['message']
+    )
 
 
 def test_numeric_reassignment_does_not_leave_a_stale_local_waypoint():
@@ -461,7 +512,10 @@ def main():
 
     assert not program.complete
     assert not program.moves
-    assert 'not a static p[...] or j[...] assignment' in program.diagnostics[0]['message']
+    assert (
+        'not a static p[...] or j[...] assignment'
+        in program.diagnostics[0]['message']
+    )
 
 
 def test_local_waypoint_and_numeric_assignments_are_resolved_in_order():
