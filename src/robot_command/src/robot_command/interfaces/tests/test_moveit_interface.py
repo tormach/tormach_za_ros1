@@ -271,12 +271,8 @@ def test_generic_planning_failure_codes_have_operator_text(code):
 
 
 # ---------------------------------------------------------- movej on a calibrated robot
-import os  # noqa: E402
-import xml.etree.ElementTree as ET  # noqa: E402
-
 import numpy as np  # noqa: E402
 
-from robot_command.rpl import Pose as RplPose  # noqa: E402
 from robot_command.tormach_planner import ros_glue  # noqa: E402
 
 PyKDL = pytest.importorskip('PyKDL')
