@@ -152,6 +152,9 @@ def _moveit(ik_result, fk):
     ik_result) is stubbed and joints_to_pose computes the FK of the model."""
     m = MoveItInterface.__new__(MoveItInterface)
     m.joint_names = ['joint_%d' % i for i in range(1, 7)]
+    m._calibrated_chain = (
+        False  # a nominal robot (no robot description to read here)
+    )
     m._movej_handler = types.SimpleNamespace(
         call_movej_ik_server=lambda target: ik_result
     )
