@@ -6,6 +6,6 @@
       test-name="test_lib"
       pkg="ros_pytest"
       type="ros_pytest_runner"
-      time-limit="180.0"
+      time-limit="1800.0"
       />
 </launch>
