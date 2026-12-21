@@ -58,9 +58,22 @@ PathPilotTableView {
       return sortFilterModel.mapToSource(sortFilterModel.index(row, 0)).row;
     }
 
+    // the newest message the table shows (the first source row that passes the filter), or -1
+    function newestVisibleSourceRow() {
+      for (let row = 0; row < messageDataModel.rowCount(); ++row) {
+        if (sortFilterModel.mapFromSource(messageDataModel.index(row, 0)).valid) {
+          return row;
+        }
+      }
+      return -1;
+    }
+
     function updateDetail() {
-      // the newest message is the first row of the source model
-      let row = root.selectedRows.length > 0 ? d.sourceRow(root.selectedRows[0]) : 0;
+      if (root.selectedRows === undefined) {
+        return; // still being created
+      }
+      let selected = root.selectedRows.length > 0 ? root.selectedRows[0] : -1;
+      let row = (selected >= 0 && selected < sortFilterModel.rowCount()) ? d.sourceRow(selected) : d.newestVisibleSourceRow();
       if (row < 0 || row >= messageDataModel.rowCount()) {
         d.detailText = "";
         d.detailSeverity = LogLevel.Debug;
@@ -111,8 +124,6 @@ PathPilotTableView {
 
   MessageDataModel {
     id: messageDataModel
-    onModelReset: d.updateDetail()
-    onRowsRemoved: d.updateDetail()
   }
 
   SortFilterProxyModel {
@@ -133,6 +144,9 @@ PathPilotTableView {
       "location": qsTr("Location"),
       "id": qsTr("Id")
     }
+    onModelReset: d.updateDetail()
+    onRowsRemoved: d.updateDetail()
+    onLayoutChanged: d.updateDetail()
     onRowsInserted: {
       d.updateDetail();
       if (root.sortIndicatorOrder === Qt.AscendingOrder) {
