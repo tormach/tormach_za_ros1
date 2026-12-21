@@ -10,6 +10,7 @@ QtObject {
   id: root
 
   signal loadedProgramFileChanged
+  signal missingFramesPopupRequested(var messages, var callback)
 
   property bool programModified: false // set from conversational handler via binding
   property bool programWriting: false // set from conversational handler via binding
@@ -67,6 +68,10 @@ QtObject {
         program.timeUnit = Config.user.timeUnit;
       }
     }
+  }
+
+  property ProgramFrameCheck frameCheck: ProgramFrameCheck {
+    id: programFrameCheck
   }
 
   property ProgramUiReader uiReader: ProgramUiReader {
@@ -232,6 +237,19 @@ QtObject {
 
   function unloadProgram() {
     interpreter.unloadProgram();
+  }
+
+  /*
+  Runs callback if the loaded program uses no missing frame by literal name, otherwise asks the
+  user first.
+  */
+  function checkFrames(callback: var, userFrameNames: var, toolFrameNames: var) {
+    var messages = programFrameCheck.missingFrames(programReader.path, userFrameNames, toolFrameNames);
+    if (messages.length === 0) {
+      callback();
+    } else {
+      root.missingFramesPopupRequested(messages, callback);
+    }
   }
 
   function startProgram() {

@@ -5,6 +5,7 @@ from .program_treemodel import ProgramTreeModel  # noqa F401
 from .program_code_listmodel import ProgramCodeListModel  # noqa F401
 from .program_info import ProgramInfo  # noqa F401
 from .program_validator import ProgramValidator  # noqa F401
+from .program_frame_check import ProgramFrameCheck  # noqa F401
 from .program_warning import ProgramWarning  # noqa F401
 from .program_writer import ProgramWriter  # noqa F401
 from .code_generator import CodeGenerator  # noqa F401

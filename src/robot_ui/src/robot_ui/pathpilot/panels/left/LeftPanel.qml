@@ -11,6 +11,17 @@ import pathpilot.logging
 PathPilotPanel {
   id: root
 
+  // starting from the top: check the frames the program uses first
+  function checkFramesIfStopped(callback) {
+    return function () {
+      if (Handlers.program.interpreterState !== ProgramInterpreter.StoppedState) {
+        callback();
+        return;
+      }
+      Handlers.program.checkFrames(callback, Handlers.state.userFrames.frameNames, Handlers.state.toolFrames.frameNames);
+    };
+  }
+
   GlobalShortcut {
     globalShortcuts: GlobalShortcuts
     key: Qt.Key_Space
@@ -59,9 +70,9 @@ PathPilotPanel {
           return;
         }
         if (singleBlockButton.checked) {
-          Handlers.conversational.commitChanges(Handlers.program.stepProgram, qsTr("executing single step"));
+          Handlers.conversational.commitChanges(root.checkFramesIfStopped(Handlers.program.stepProgram), qsTr("executing single step"));
         } else if (Handlers.program.interpreterState === ProgramInterpreter.StoppedState) {
-          Handlers.conversational.commitChanges(Handlers.program.startProgram, qsTr("starting program"));
+          Handlers.conversational.commitChanges(root.checkFramesIfStopped(Handlers.program.startProgram), qsTr("starting program"));
         } else {
           Handlers.program.continueProgram();
         }
