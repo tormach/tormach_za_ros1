@@ -1,3 +1,5 @@
+import time
+
 import pytest
 import rospy
 import tf2_ros
@@ -425,8 +427,6 @@ def plan_from(start, end):
 
 def run_jog(move, plan, planning_succeeded=True):
     """plan, then (if planned) execute to completion"""
-    import time
-
     move._active = True
     move._planning_start_time = time.time()
     move._planners = []
@@ -586,8 +586,6 @@ def test_status_is_cleared_when_a_new_target_is_set(move):
 
 @pytest.mark.parametrize('pressed_again', [False, True])
 def test_jog_released_during_slow_planning_is_reported(move, pressed_again):
-    import time
-
     move._targets = [pose_at(0.4)]
     move._active = True
     move._stop_waiting = True
@@ -618,3 +616,173 @@ def test_step_jog_to_unreachable_target_is_refused_before_planning(move):
     assert move._failed is True
     assert move._active is False
     assert published_status(move) == JogStatus.OUT_OF_REACH
+
+
+# --- a release while the jog is being checked never lets it move ---
+
+
+class SlowService:
+    """a service call that blocks until released, like a slow FK/IK"""
+
+    def __init__(self, result):
+        import threading
+
+        self.result = result
+        self.called = threading.Event()
+        self.go_on = threading.Event()
+
+    def __call__(self, *_args, **_kwargs):
+        self.called.set()
+        assert self.go_on.wait(5.0)
+        return self.result
+
+
+def in_thread(function, *args):
+    import threading
+
+    thread = threading.Thread(target=function, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+def release_returns_promptly(move):
+    """the release is handled while the slow service still runs"""
+    thread = in_thread(move._on_jog_execute_received, JogExecute(execute=False))
+    thread.join(1.0)
+    return not thread.is_alive()
+
+
+def set_joint_target(move, value):
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._jog_offset_set_joints(
+        SetJointsRequest(joint_names=['joint_1'], values=[value])
+    )
+
+
+def planned_continuous_jog(move):
+    """a continuous Cartesian jog whose plan just succeeded; its diagnosis
+    (FK) is slow"""
+    patch_limits(move)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._ik.pose_has_solution = lambda _: True
+    fk = SlowService(pose_at(0.1))
+    move._joints_to_pose.get_pose_from_joint_values = fk
+    move._active = True
+    move._planning_start_time = time.time()
+    move._total_planning_time = 0.0
+    move._moveit.planning_status = GoalStatus.SUCCEEDED
+    move._moveit.planning_result = (
+        True,
+        plan_from([0.0] * 6, [0.3] * 6),
+        0.0,
+        None,
+    )
+    return fk
+
+
+@pytest.mark.parametrize('press_again', [False, True])
+def test_release_during_slow_plan_diagnosis_does_not_move(move, press_again):
+    fk = planned_continuous_jog(move)
+    planning = in_thread(move._on_planning_active_changed, False)
+    assert fk.called.wait(5.0)
+
+    assert release_returns_promptly(move)
+    if press_again:
+        set_joint_target(move, 0.1)
+        move._on_jog_execute_received(JogExecute(execute=True))
+    fk.go_on.set()
+    planning.join(5.0)
+
+    move._moveit.execute.assert_not_called()
+    assert move._active is False
+    assert move._stop_waiting is False
+    assert move._status_message == ''
+    if press_again:
+        # the next keep-alive starts the new jog, with its own target
+        planned = []
+        move._moveit.plan = lambda target, **_: planned.append(target)
+        move._on_jog_execute_received(JogExecute(execute=True))
+        assert move._active is True
+        assert planned == [move._targets[-1]]
+        assert planned[0][0] == pytest.approx(0.1)
+
+
+def test_plan_is_executed_when_not_released_during_diagnosis(move):
+    fk = planned_continuous_jog(move)
+    fk.go_on.set()
+    move._on_planning_active_changed(False)
+
+    move._moveit.execute.assert_called_once()
+    assert move._active is True
+
+
+@pytest.mark.parametrize('press_again', [False, True])
+def test_release_during_slow_start_check_does_not_start(move, press_again):
+    patch_limits(move)
+    patch_params(
+        {
+            move.JOGRATE_PARAM: 1.0,
+            move.MAXVEL_SCALE_PARAM: 1.0,
+            '/robot_description_planning/cartesian_limits/max_trans_vel': 1.0,
+        }
+    )
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._targets = [pose_at(0.5)]
+    move._continuous = False  # a step jog: its target is checked by IK
+    ik = SlowService(True)
+    move._ik.pose_has_solution = ik
+    planned = []
+    move._moveit.plan = lambda target, **_: planned.append(target)
+    starting = in_thread(
+        move._on_jog_execute_received, JogExecute(execute=True)
+    )
+    assert ik.called.wait(5.0)
+
+    assert release_returns_promptly(move)
+    if press_again:
+        set_joint_target(move, 0.1)
+    ik.go_on.set()
+    starting.join(5.0)
+
+    assert move._active is False
+    assert planned == []
+    if press_again:
+        move._on_jog_execute_received(JogExecute(execute=True))
+        assert move._active is True
+        assert planned[0][0] == pytest.approx(0.1)
+
+
+def test_refusal_found_after_release_and_new_press_is_not_reported(move):
+    patch_limits(move)
+    patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._ik.pose_has_solution = lambda _: True
+    fk = SlowService(pose_at(0.0))
+    move._joints_to_pose.get_pose_from_joint_values = fk
+    move._active = True
+    move._planning_start_time = time.time()
+    move._total_planning_time = 0.0
+    move._planners = []
+    move._current_planner_index = 0
+    move._moveit.planning_status = GoalStatus.ABORTED
+    move._moveit.planning_result = (
+        False,
+        None,
+        0.0,
+        MagicMock(error_message='Failed'),
+    )
+    failing = in_thread(move._on_planning_active_changed, False)
+    assert fk.called.wait(5.0)
+
+    assert release_returns_promptly(move)
+    set_joint_target(move, 0.1)
+    move._on_jog_execute_received(JogExecute(execute=True))
+    fk.go_on.set()
+    failing.join(5.0)
+
+    assert move._active is False
+    assert move._failed is False  # the new jog is not refused
+    assert move._stop_waiting is False
+    assert move._status_message == ''

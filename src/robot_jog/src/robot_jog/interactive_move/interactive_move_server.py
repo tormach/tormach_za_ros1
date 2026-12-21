@@ -95,6 +95,10 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         )
         self._stop_waiting = False  # used for breaking planning queue
         self._stop_waiting_lock = Lock()
+        # changes with every new target and every release: a plan (or a
+        # start) checked for an older request must not move the robot
+        self._request_id = 0
+        self._target_id = 0  # changes with every new target
         self._stop_timer = None
         self._timeout_timer = None
         self._targets = [None]  # stores 1 or more targets
@@ -226,6 +230,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._start_waiting = True
             return
         rospy.logdebug('Starting move')
+        request = self._request_id
 
         accel = self.JOG_ACCELERATION_SCALE
         vel = rospy.get_param(self.JOGRATE_PARAM, 1.0)
@@ -257,38 +262,48 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         # refuse at once what no planner can do, instead of failing silently
         # or after seconds of planning
         reason = self._safe_reason(self._start_refusal_reason)
-        if reason:
-            self._set_status(*reason)
-            self._set_failed(True)
-            return
-        self._moveit.max_velocity_scaling_factor = vel
-        self._moveit.max_acceleration_scaling_factor = accel
+        with self._stop_waiting_lock:
+            # the check calls services: the jog may have been released
+            # (or replaced) meanwhile, and _stop() ignored that as nothing
+            # was active yet
+            if request != self._request_id:
+                rospy.logdebug('Jog released before it started')
+                return
+            if reason:
+                self._set_status(*reason)
+                self._set_failed(True)
+                return
+            self._moveit.max_velocity_scaling_factor = vel
+            self._moveit.max_acceleration_scaling_factor = accel
 
-        self._planners = []
-        if isinstance(self._targets[-1], Pose):  # lin planner for pose targets
-            self._planners.append(self._moveit.LIN_MOVE_PLANNER)
-        else:
-            self._planners.append(self._moveit.PTP_MOVE_PLANNER)
-        if (
-            not self._continuous
-        ):  # disable PTP and free move for continuous jogs
-            if self._moveit.PTP_MOVE_PLANNER not in self._planners:
+            self._planners = []
+            if isinstance(self._targets[-1], Pose):  # lin for pose targets
+                self._planners.append(self._moveit.LIN_MOVE_PLANNER)
+            else:
                 self._planners.append(self._moveit.PTP_MOVE_PLANNER)
-            self._planners.append(self._moveit.FREE_MOVE_PLANNER)
-        self._current_planner_index = 0
-        self._total_planning_time = 0.0
-        self._stop_reason = None
+            if (
+                not self._continuous
+            ):  # disable PTP and free move for continuous jogs
+                if self._moveit.PTP_MOVE_PLANNER not in self._planners:
+                    self._planners.append(self._moveit.PTP_MOVE_PLANNER)
+                self._planners.append(self._moveit.FREE_MOVE_PLANNER)
+            self._current_planner_index = 0
+            self._total_planning_time = 0.0
+            self._stop_reason = None
 
-        self._set_active(True)
-        # TODO: consider changing to a service call
-        self._move_type_interface.specify_jog_move()
-        self._plan_next()
+            self._set_active(True)
+            # TODO: consider changing to a service call
+            self._move_type_interface.specify_jog_move()
+            self._plan_next()
 
     def _stop(self):
-        self._start_waiting = False
-        if not self._active:
-            return
         with self._stop_waiting_lock:
+            self._start_waiting = False
+            # also when nothing is active yet: a start still checking the
+            # jog must not go ahead
+            self._request_id += 1
+            if not self._active:
+                return
             rospy.logdebug('Stopping move')
             self._stop_waiting = True
             self._moveit.stop()
@@ -554,7 +569,14 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._set_pose_targets(ros_poses, req, continuous=True)
         return SetPoseResponse(success=success, is_current=is_current)
 
+    def _new_target(self):
+        """a plan or start for an earlier target must not move the robot"""
+        with self._stop_waiting_lock:
+            self._request_id += 1
+            self._target_id += 1
+
     def _set_pose_targets(self, ros_poses, req, continuous):
+        self._new_target()
         self._set_failed(False)
         self._set_completed(False)
         self._set_status(JogStatus.OK)
@@ -590,6 +612,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         is_current = self._moveit.compare_joints(
             old_values, values, tolerance=tolerance
         )
+        self._new_target()
         self._set_failed(False)
         self._set_completed(False)
         self._set_status(JogStatus.OK)
@@ -913,47 +936,64 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
 
         with self._stop_waiting_lock:  # makes sure stop is not
             if self._stop_waiting:
-                self._set_active(False)
-                self._stop_waiting = False
-                rospy.loginfo("aborted planning")
-                # unless the user already pressed again
-                if (
-                    self._total_planning_time > self.SLOW_PLANNING_S
-                    and not self._start_waiting
-                ):
-                    self._set_status(
-                        JogStatus.OK,
-                        f'Jog released while still planning'
-                        f' ({self._total_planning_time:.1f} s, slow near a'
-                        f' singularity). Hold until the robot moves.',
-                    )
+                self._abort_planning()
                 return
-
             _success, plan, _, error_details = self._moveit.planning_result
-            if self._moveit.planning_status == GoalStatus.SUCCEEDED:
-                rospy.loginfo(
-                    f"planning succeeded in {self._total_planning_time}s"
-                )
-                self._stop_reason = self._safe_reason(
-                    self._plan_stop_reason, plan
-                )
-                self._moveit.execute(plan, wait=False)
+            planned = self._moveit.planning_status == GoalStatus.SUCCEEDED
+            request, target = self._request_id, self._target_id
+            if not planned and self._plan_next():
                 return
 
-        if not self._plan_next():
-            rospy.logdebug(
-                f"Could not find planning solution,"
-                f" tried {self._total_planning_time:.3f}s,"
-                f"{error_details.error_message}"
-            )
-            reason = self._safe_reason(
-                self._refusal_reason, error_details.error_message
-            )
+        if planned:
+            rospy.loginfo(f"planning succeeded in {self._total_planning_time}s")
+            # the diagnosis calls services: run it without the lock, so a
+            # release is seen at once, and check for one before moving
+            stop_reason = self._safe_reason(self._plan_stop_reason, plan)
+            with self._stop_waiting_lock:
+                if self._stop_waiting or request != self._request_id:
+                    self._abort_planning()
+                    return
+                self._stop_reason = stop_reason
+                self._moveit.execute(plan, wait=False)
+            return
+
+        rospy.logdebug(
+            f"Could not find planning solution,"
+            f" tried {self._total_planning_time:.3f}s,"
+            f"{error_details.error_message}"
+        )
+        reason = self._safe_reason(
+            self._refusal_reason, error_details.error_message
+        )
+        with self._stop_waiting_lock:
+            self._stop_waiting = False
+            self._set_active(False)
+            if target != self._target_id:
+                return  # the reason is for a jog the user no longer asks for
             self._set_status(
                 *(
                     reason
-                    or (JogStatus.OK, 'Jog refused: no motion plan found.')
+                    or (
+                        JogStatus.OK,
+                        'Jog refused: no motion plan found.',
+                    )
                 )
             )
-            self._set_active(False)
             self._set_failed(True)
+
+    def _abort_planning(self):
+        """the jog was released (or replaced) before its plan could run"""
+        self._set_active(False)
+        self._stop_waiting = False
+        rospy.loginfo("aborted planning")
+        # unless the user already pressed again
+        if (
+            self._total_planning_time > self.SLOW_PLANNING_S
+            and not self._start_waiting
+        ):
+            self._set_status(
+                JogStatus.OK,
+                f'Jog released while still planning'
+                f' ({self._total_planning_time:.1f} s, slow near a'
+                f' singularity). Hold until the robot moves.',
+            )
