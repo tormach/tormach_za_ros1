@@ -247,3 +247,75 @@ def test_waypoint_with_joints_target_is_written_correctly(program):
         output
         == 'foxbane = j[485.96, -181.39, 776.56, 456.00, 224.40, -201.09]\n'
     )
+
+
+NON_LITERAL_TARGETS = [
+    'q = p.copy()\n',
+    'y = j.something\n',
+    'y = j.something()\n',
+    'x = p.x\n',
+    'x = p()\n',
+    'x = p(1, 2)\n',
+    'x = p[0]\n',
+    'x = p[i]\n',
+    'x = p[1:3]\n',
+    'x = p[*values]\n',
+    'x = p[a, b, c, 0, 0, 0]\n',
+    'x = p[a + 1, b, c, 0, 0, 0]\n',
+    'x = p[-a, 0, 0, 0, 0, 0]\n',
+    'x = j[0, 0, 0, 0, 0, 0].copy()\n',
+    'x = p[0, 0, 0, 0, 0, 0][0]\n',
+    'x = p[0, 0, 0, 0, 0, 0].x\n',
+    'x = p[0, 0, 0, 0, 0, 0, frame_name]\n',
+    'x = p[0, 0, 0, 0, 0, 0, "f", NUT]\n',
+    'x = p[0, 0, 0, 0, 0, 0, "f", NUT,]\n',
+    'x = p[0, 0, 0, 0, 0, 0, "f", NUT, n]\n',
+    'x = p[0, 0, 0, 0, 0, 0, "f", config, 0]\n',
+    'x = p[0, 0, 0, 0, 0, 0, NUT, n]\n',
+    'x = p[0, 0, 0, 0, 0, 0, NUT, 0, "f"]\n',
+]
+
+
+@pytest.mark.parametrize('test_input', NON_LITERAL_TARGETS)
+def test_non_literal_target_is_not_detected_as_waypoint(program, test_input):
+    module = parso.parse(test_input)
+    root = RootBlock(module, program)
+
+    result = [n for n in WaypointBlock.read(module.children[0], root)]
+
+    assert len(result) == 0
+
+
+@pytest.mark.parametrize('test_input', NON_LITERAL_TARGETS)
+def test_program_with_non_literal_target_is_read_as_code(tmpdir, test_input):
+    source = (
+        'from robot_command.rpl import *\n\n\ndef main():\n    '
+        + test_input
+        + '    movel(x)\n'
+    )
+    path = tmpdir.join('program.py')
+    path.write(source)
+    program = RobotProgram()
+
+    program.read_from_file(str(path))
+
+    assert not program.waypoints
+    assert ''.join(program.generate_code()) == source
+
+
+@pytest.mark.parametrize(
+    'test_input, target',
+    [
+        ('x = p [1, 2, 3, 4, 5, 6]\n', [1, 2, 3, 4, 5, 6]),
+        ('x = p[1e3, 0, 0, 0, 0, 0,]\n', [1000, 0, 0, 0, 0, 0]),
+        ('x = j[-1, 2, 3, 4, 5, 6]\n', [-1, 2, 3, 4, 5, 6]),
+    ],
+)
+def test_literal_target_variants_are_waypoints(program, test_input, target):
+    module = parso.parse(test_input)
+    root = RootBlock(module, program)
+
+    result = [n for n in WaypointBlock.read(module.children[0], root)]
+
+    assert len(result) == 1
+    assert result[0].target == target
