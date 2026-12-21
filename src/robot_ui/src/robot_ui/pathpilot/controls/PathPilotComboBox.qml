@@ -90,11 +90,12 @@ ComboBox {
 
   popup: Popup {
     id: popup
-    readonly property real pinnedHeight: pinnedItem.visible ? pinnedItem.height : 0
+    // pinFirstItem only: the first entry is shown above the scrolling list
+    readonly property real pinnedHeight: pinnedLoader.item ? pinnedLoader.item.height : 0
     // the hidden first list entry would make the list estimate its height as zero:
     // size a pinned list from the row height, in whole rows
-    readonly property int pinnedListRows: Math.max(0, Math.min(control.count - 1, Math.floor((control.maximumPopupHeight - pinnedHeight) / Math.max(1, pinnedItem.height))))
-    property real idealHeight: pinnedItem.visible ? pinnedHeight + pinnedListRows * pinnedItem.height : Math.min(control.maximumPopupHeight, listView.contentHeight)
+    readonly property int pinnedListRows: Math.max(0, Math.min(control.count - 1, Math.floor((control.maximumPopupHeight - pinnedHeight) / Math.max(1, pinnedHeight))))
+    property real idealHeight: pinnedLoader.item ? pinnedHeight + pinnedListRows * pinnedHeight : Math.min(control.maximumPopupHeight, listView.contentHeight)
     property real idealWidth: control.width
     y: control.height - 1
     implicitWidth: popup.idealWidth * Sizes.scale
@@ -104,22 +105,20 @@ ComboBox {
 
     // a pinned list shows the current entry with its neighbours, in whole rows
     onOpened: {
-      if (pinnedItem.visible) {
+      if (pinnedLoader.item) {
         listView.positionViewAtIndex(Math.max(1, control.currentIndex - Math.floor(pinnedListRows / 2)), ListView.Beginning);
       }
     }
 
-    Item {
+    Loader {
+      id: pinnedLoader
+      active: control.pinFirstItem && control.count > 0
       scale: Sizes.scale
       transformOrigin: Item.TopLeft
-      height: popup.idealHeight
       width: popup.idealWidth - Sizes.thickBorder * 2
       x: Sizes.thickBorder
-
-      ItemDelegate {
+      sourceComponent: ItemDelegate {
         id: pinnedItem
-        visible: control.pinFirstItem && control.count > 0
-        width: parent.width
         contentItem: Text {
           text: control.count > 0 ? control.textAt(0) : ""
           color: Colors.black1
@@ -156,21 +155,24 @@ ComboBox {
           popup.close();
         }
       }
+    }
 
-      ListView {
-        id: listView
-        y: popup.pinnedHeight
-        height: popup.idealHeight - popup.pinnedHeight
-        width: parent.width
-        clip: true
-        model: control.popup.visible ? control.delegateModel : null
-        currentIndex: control.highlightedIndex
-        interactive: true
+    ListView {
+      id: listView
+      scale: Sizes.scale
+      transformOrigin: Item.TopLeft
+      y: popup.pinnedHeight * Sizes.scale
+      height: popup.idealHeight - popup.pinnedHeight
+      width: popup.idealWidth - Sizes.thickBorder * 2
+      x: Sizes.thickBorder
+      clip: true
+      model: control.popup.visible ? control.delegateModel : null
+      currentIndex: control.highlightedIndex
+      interactive: true
 
-        ScrollBar.vertical: ScrollBar {
-          snapMode: ScrollBar.SnapAlways
-          policy: listView.height < listView.contentHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-        }
+      ScrollBar.vertical: ScrollBar {
+        snapMode: ScrollBar.SnapAlways
+        policy: listView.height < listView.contentHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
       }
     }
 
