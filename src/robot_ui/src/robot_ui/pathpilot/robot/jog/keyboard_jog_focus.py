@@ -51,7 +51,12 @@ def key_belongs_to_focus(event):
 
 def focus_uses_navigation_key(event):
     """True for an arrow or page key while a list, table, combo box, spin box
-    or slider has the keyboard focus."""
-    return event.key() in NAVIGATION_KEYS and _focus_inherits_any(
-        NAVIGATION_CLASSES
-    )
+    or slider has the keyboard focus. Items that handle these keys in QML
+    (e.g. the table views) say so with a usesNavigationKeys property."""
+    if event.key() not in NAVIGATION_KEYS:
+        return False
+    if _focus_inherits_any(NAVIGATION_CLASSES):
+        return True
+    obj = _focus_object()
+    return obj is not None and bool(obj.property('usesNavigationKeys'))
+

@@ -7,6 +7,8 @@ import pathpilot.models
 
 Rectangle {
   id: root
+  // the arrow keys move the selection: keyboard jog leaves them alone
+  readonly property bool usesNavigationKeys: true
   signal doubleClicked(int row)
   signal doubleClickedDelayed(int row)
   signal rightClicked(int row)

@@ -175,15 +175,12 @@ class CartesianJogKeyboardInput(QObject):
         return self._rapid_active
 
     def handle_key_press_event(self, _obj, event):
-        if key_belongs_to_focus(event):
+        # a focused table, list or slider uses the arrow and page keys
+        if key_belongs_to_focus(event) or focus_uses_navigation_key(event):
             return False
 
         if not self._enabled:
-            if (
-                event.key() in self.JOG_KEYS
-                and not event.isAutoRepeat()
-                and not focus_uses_navigation_key(event)
-            ):
+            if event.key() in self.JOG_KEYS and not event.isAutoRepeat():
                 self.jogKeyRefused.emit()
             return False
 

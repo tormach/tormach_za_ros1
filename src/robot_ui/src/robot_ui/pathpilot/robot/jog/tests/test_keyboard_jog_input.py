@@ -15,15 +15,15 @@ def qapp_cls():
 
 
 class FakeFocusItem:
-    def __init__(self, class_name, read_only=False):
+    def __init__(self, class_name, read_only=False, properties=None):
         self._class_name = class_name
-        self._read_only = read_only
+        self._properties = dict(properties or {}, readOnly=read_only)
 
     def inherits(self, class_name):
         return class_name == self._class_name
 
     def property(self, name):
-        return self._read_only if name == 'readOnly' else None
+        return self._properties.get(name)
 
 
 @pytest.fixture
@@ -159,3 +159,53 @@ def test_arrow_key_in_a_table_is_not_refused(cartesian_input, focus, qtbot):
         cartesian_input.handle_key_press_event(None, press(Qt.Key_Down))
     with qtbot.waitSignal(cartesian_input.jogKeyRefused, timeout=100):
         cartesian_input.handle_key_press_event(None, press(Qt.Key_Period))
+
+
+# --- a focused control keeps its keys; a held jog key always stops ---
+
+NAVIGATION_CLASSES = ['QQuickFlickable', 'QQuickSlider', 'QQuickComboBox']
+
+
+@pytest.mark.parametrize('class_name', NAVIGATION_CLASSES)
+@pytest.mark.parametrize('key', [Qt.Key_Down, Qt.Key_PageUp])
+def test_navigation_key_in_a_focused_control_never_jogs(
+    cartesian_input, focus, qtbot, class_name, key
+):
+    focus['item'] = FakeFocusItem(class_name)
+    cartesian_input.enabled = True
+
+    assert not cartesian_input.handle_key_press_event(None, press(key))
+    assert not (cartesian_input.yMinusPressed or cartesian_input.zPlusPressed)
+
+
+def test_arrow_key_in_a_focused_pathpilot_table_never_jogs(
+    cartesian_input, focus
+):
+    # the table views are plain QML items that handle the arrow keys
+    focus['item'] = FakeFocusItem(
+        'QQuickRectangle', properties={'usesNavigationKeys': True}
+    )
+    cartesian_input.enabled = True
+
+    assert not cartesian_input.handle_key_press_event(None, press(Qt.Key_Down))
+    assert not cartesian_input.yMinusPressed
+
+
+def test_arrow_key_jogs_while_another_item_has_the_focus(
+    cartesian_input, focus
+):
+    focus['item'] = FakeFocusItem('QQuickRectangle')
+    cartesian_input.enabled = True
+
+    assert cartesian_input.handle_key_press_event(None, press(Qt.Key_Down))
+    assert cartesian_input.yMinusPressed
+
+
+def test_rotation_key_jogs_while_a_table_has_the_focus(cartesian_input, focus):
+    focus['item'] = FakeFocusItem('QQuickFlickable')
+    cartesian_input.enabled = True
+
+    assert cartesian_input.handle_key_press_event(
+        None, press(Qt.Key_BracketLeft)
+    )
+    assert cartesian_input.cMinusPressed
