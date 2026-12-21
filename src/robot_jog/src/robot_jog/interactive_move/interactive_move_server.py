@@ -19,6 +19,8 @@ from tf_conversions import posemath
 from geometry_msgs.msg import Pose
 
 from robot_command import interfaces
+from robot_command.tormach_planner.ros_glue import chain as robot_chain
+from robot_command.tormach_planner.single import singularity_at
 
 from std_msgs.msg import String
 from robot_jog_msgs.srv import (
@@ -105,6 +107,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._continuous = False
         self._rotation_jog = False
         self._jogged_joints = []  # joints a joint jog moves
+        self._jog_name = 'Jog'  # e.g. 'Cartesian jog X+', for the messages
         self._stop_reason = None  # (status, message) if the plan stops early
         self._status = JogStatus.OK
         self._status_message = ''
@@ -550,7 +553,9 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             partial(self._offset_modify_pose, req=req), req.frame_name
         )
         if success:
-            self._set_pose_targets(ros_poses, req, continuous=False)
+            self._set_pose_targets(
+                ros_poses, req, continuous=False, name=self._axis_jog_name(req)
+            )
         return SetPoseResponse(success=success, is_current=is_current)
 
     def _jog_absolute_set_pose(self, req):
@@ -566,8 +571,23 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             partial(self._jog_modify_pose, req=req), req.frame_name
         )
         if success:
-            self._set_pose_targets(ros_poses, req, continuous=True)
+            self._set_pose_targets(
+                ros_poses, req, continuous=True, name=self._axis_jog_name(req)
+            )
         return SetPoseResponse(success=success, is_current=is_current)
+
+    @staticmethod
+    def _axis_jog_name(req):
+        """'Cartesian jog X+' for a jog along one axis"""
+        moved = [
+            (name, value)
+            for name, value in zip(req.axis_names, req.values)
+            if value != 0.0
+        ]
+        if len(moved) != 1:
+            return 'Cartesian jog'
+        name, value = moved[0]
+        return f'Cartesian jog {name.upper()}{"+" if value > 0 else "-"}'
 
     def _new_target(self):
         """a plan or start for an earlier target must not move the robot"""
@@ -575,7 +595,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             self._request_id += 1
             self._target_id += 1
 
-    def _set_pose_targets(self, ros_poses, req, continuous):
+    def _set_pose_targets(self, ros_poses, req, continuous, name='Jog'):
         self._new_target()
         self._set_failed(False)
         self._set_completed(False)
@@ -584,6 +604,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._continuous = continuous
         self._rotation_jog = self._is_rotation_jog(req)
         self._jogged_joints = []
+        self._jog_name = name
 
     def _jog_offset_check_pose_reachable(self, req):
         ros_poses, success, is_current = self._prepare_pose(
@@ -624,6 +645,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             if jog
             else []
         )
+        self._jog_name = 'Jog'
         return SetJointsResponse(success=True, is_current=is_current)
 
     def _jog_offset_set_joints(self, req):
@@ -720,8 +742,8 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             else:
                 continue
             return (
-                f'Jog blocked: {self._joint_label(name)} is past its joint'
-                f' limit ({degrees(value):.1f} deg, limit {degrees(bound):.1f}).'
+                f'{self._jog_name} blocked: {self._joint_label(name)} is past'
+                f' its joint limit ({self._joint_values(value, bound)}).'
                 f' Move it back with an MDI movej.'
             )
         return ''
@@ -767,15 +789,51 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             return self._targets[0]
         return self._targets[-1]
 
+    @staticmethod
+    def _joint_values(value, limit):
+        """'-152.1 deg, limit -153.0 deg' (value, limit in rad)"""
+        return f'{degrees(value):.1f} deg, limit {degrees(limit):.1f} deg'
+
+    def _at_limit_text(self, joints, names):
+        """'J3 at its joint limit (-152.1 deg, limit -153.0 deg)'"""
+        texts = []
+        for name in names:
+            limit = self._free_joints[name]
+            value = joints[name]
+            bound = (
+                limit.minimum
+                if abs(value - limit.minimum) < abs(value - limit.maximum)
+                else limit.maximum
+            )
+            texts.append(
+                f'{self._joint_label(name)} at its joint limit'
+                f' ({self._joint_values(value, bound)})'
+            )
+        return ', '.join(texts)
+
+    def _singularity_text(self, joints):
+        """a description of the singularity the arm is at, or None"""
+        chain = robot_chain()
+        q = [joints[n] for n in chain.joint_names]
+        which = singularity_at(chain, q)
+        if which == 'wrist':
+            return f'the wrist singularity (J5 at {degrees(q[4]):.1f} deg)'
+        if which == 'elbow':
+            return 'the elbow singularity (arm fully stretched)'
+        if which == 'shoulder':
+            return 'the shoulder singularity (wrist above the J1 axis)'
+        return None
+
     def _cartesian_stop_reason(self, joints, moved):
         """(status, message) for a Cartesian jog that stopped at `joints`"""
         what = 'stopped' if moved else 'blocked'
+        jog = self._jog_name
         at_limit = self._joints_at_limit(joints, list(self._free_joints))
         if at_limit:
             labels = ', '.join(self._joint_label(n) for n in at_limit)
             return (
                 JogStatus.JOINT_LIMIT,
-                f'Cartesian jog {what}: {labels} at its joint limit.'
+                f'{jog} {what}: {self._at_limit_text(joints, at_limit)}.'
                 f' Use joint jog to move {labels} away.',
             )
         pose = self._joints_to_pose.get_pose_from_joint_values(
@@ -785,24 +843,32 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         if not self._ik.pose_has_solution(self._probe_pose(pose, target)):
             return (
                 JogStatus.OUT_OF_REACH,
-                f'Cartesian jog {what}: out of reach in this direction.'
+                f'{jog} {what}: out of reach in this direction.'
                 f' Jog another way or use joint jog.',
             )
+        # claim a singularity only where the arm is at one; the planner
+        # does not say why it cut the jog short
+        singularity = self._safe_reason(self._singularity_text, joints)
+        if singularity:
+            return (
+                JogStatus.SINGULARITY,
+                f'{jog} {what} near {singularity}.'
+                f' Use joint jog to move away from it.',
+            )
         return (
-            JogStatus.SINGULARITY,
-            f'Cartesian jog {what} near a singularity.'
-            f' Use joint jog to move away from it.',
+            JogStatus.OK,
+            f'{jog} {what}: no motion plan goes further this way.'
+            f' Jog another way or use joint jog.',
         )
 
     def _joint_stop_reason(self, joints):
         at_limit = self._joints_at_limit(joints, self._jogged_joints)
         if not at_limit:
             return None
-        labels = ', '.join(self._joint_label(n) for n in at_limit)
         # reaching a limit with a joint jog is expected: log it as info
         return (
             JogStatus.JOINT_LIMIT,
-            f'Jog stopped: {labels} at its joint limit.',
+            f'Jog stopped: {self._at_limit_text(joints, at_limit)}.',
             False,
         )
 
@@ -842,14 +908,15 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         if message:
             return JogStatus.JOINT_LIMIT, message
         if self._target_out_of_reach():
-            return self._OUT_OF_REACH_REFUSAL
+            return self._out_of_reach_refusal()
         return None
 
-    _OUT_OF_REACH_REFUSAL = (
-        JogStatus.OUT_OF_REACH,
-        'Jog refused: the target is out of reach.'
-        ' Use a smaller step or jog in another direction.',
-    )
+    def _out_of_reach_refusal(self):
+        return (
+            JogStatus.OUT_OF_REACH,
+            f'{self._jog_name} refused: the target is out of reach.'
+            f' Use a smaller step or jog in another direction.',
+        )
 
     def _target_out_of_reach(self):
         # continuous jogs aim far ahead and stop where the robot can't go on
@@ -864,14 +931,15 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         joints = self._current_joints()
         if isinstance(self._targets[-1], Pose):
             if self._target_out_of_reach():
-                return self._OUT_OF_REACH_REFUSAL
+                return self._out_of_reach_refusal()
             return self._cartesian_stop_reason(joints, moved=False)
         reason = self._joint_stop_reason(joints)
         if reason:
             return reason
         return (
             JogStatus.OK,
-            f'Jog refused: no motion plan found ({error_message}).',
+            f'{self._jog_name} refused: no motion plan found'
+            f' ({error_message}).',
         )
 
     def _safe_reason(self, get_reason, *args):
@@ -975,7 +1043,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                     reason
                     or (
                         JogStatus.OK,
-                        'Jog refused: no motion plan found.',
+                        f'{self._jog_name} refused: no motion plan found.',
                     )
                 )
             )
@@ -993,7 +1061,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         ):
             self._set_status(
                 JogStatus.OK,
-                f'Jog released while still planning'
-                f' ({self._total_planning_time:.1f} s, slow near a'
-                f' singularity). Hold until the robot moves.',
+                f'{self._jog_name} released while still planning'
+                f' ({self._total_planning_time:.1f} s).'
+                f' Hold it until the robot moves.',
             )

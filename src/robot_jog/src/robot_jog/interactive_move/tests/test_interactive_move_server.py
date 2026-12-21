@@ -461,8 +461,44 @@ def test_jog_is_blocked_when_a_joint_is_past_its_limit(move):
     assert 'J5' in move._status_message
 
 
-def test_continuous_cartesian_jog_cut_short_near_singularity(move):
+def patch_singularity(mocker, which):  # noqa: F811
+    from robot_jog.interactive_move import interactive_move_server as server
+
+    chain = MagicMock(joint_names=JOINT_NAMES)
+    mocker.patch.object(server, 'robot_chain', return_value=chain)
+    mocker.patch.object(server, 'singularity_at', return_value=which)
+
+
+def test_continuous_cartesian_jog_cut_short_near_singularity(
+    move, mocker  # noqa: F811
+):
     patch_limits(move)
+    patch_singularity(mocker, 'wrist')
+    move._targets = [pose_at(0.4)]
+    move._continuous = True
+    move._jog_name = 'Cartesian jog X+'
+    move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
+    move._ik.pose_has_solution = lambda _: True
+
+    run_jog(move, plan_from([0.0] * 6, [0.3, 0.3, 0.3, 0.3, 0.01, 0.3]))
+
+    assert move._completed is True
+    assert published_status(move) == JogStatus.SINGULARITY
+    assert move._status_message.startswith(
+        'Cartesian jog X+ stopped near the wrist singularity (J5 at 0.6 deg)'
+    )
+
+
+@pytest.mark.parametrize('which', [None, 'raises'])
+def test_jog_cut_short_without_a_known_cause_claims_no_singularity(
+    move, mocker, which  # noqa: F811
+):
+    patch_limits(move)
+    patch_singularity(mocker, which)
+    if which == 'raises':
+        from robot_jog.interactive_move import interactive_move_server as srv
+
+        srv.robot_chain.side_effect = KeyError('robot_description')
     move._targets = [pose_at(0.4)]
     move._continuous = True
     move._joints_to_pose.get_pose_from_joint_values = lambda _: pose_at(0.1)
@@ -470,8 +506,9 @@ def test_continuous_cartesian_jog_cut_short_near_singularity(move):
 
     run_jog(move, plan_from([0.0] * 6, [0.3] * 6))
 
-    assert move._completed is True
-    assert published_status(move) == JogStatus.SINGULARITY
+    assert published_status(move) == JogStatus.OK
+    assert 'singularity' not in move._status_message
+    assert 'no motion plan goes further' in move._status_message
 
 
 def test_continuous_cartesian_jog_cut_short_at_reach_limit(move):
@@ -496,7 +533,9 @@ def test_continuous_cartesian_jog_cut_short_at_joint_limit(move):
     run_jog(move, plan_from([0.0] * 6, [0.0, 0.0, 1.99, 0.0, 0.0, 0.0]))
 
     assert published_status(move) == JogStatus.JOINT_LIMIT
-    assert 'J3' in move._status_message
+    assert 'J3 at its joint limit (114.0 deg, limit 114.6 deg)' in (
+        move._status_message
+    )
 
 
 def test_cartesian_jog_reaching_its_target_reports_nothing(move):
@@ -534,8 +573,9 @@ def test_released_cut_short_jog_reports_nothing(move):
     assert move._status_pub.publish.call_count == 0
 
 
-def test_cartesian_jog_that_cannot_plan_is_reported(move):
+def test_cartesian_jog_that_cannot_plan_is_reported(move, mocker):  # noqa: F811
     patch_limits(move)
+    patch_singularity(mocker, 'elbow')
     patch_moveit_joints(move, JOINT_NAMES, [0.0] * 6, 0.001)
     move._targets = [pose_at(0.4)]
     move._continuous = True
@@ -570,7 +610,9 @@ def test_continuous_joint_jog_to_limit_is_reported(move):
     run_jog(move, plan_from([0.0] * 6, move._targets[0]))
 
     assert published_status(move) == JogStatus.JOINT_LIMIT
-    assert 'J5' in move._status_message
+    assert 'J5 at its joint limit (114.0 deg, limit 114.6 deg)' in (
+        move._status_message
+    )
 
 
 def test_status_is_cleared_when_a_new_target_is_set(move):
