@@ -15,7 +15,7 @@ QtObject {
   // One message per burst of jog keys pressed while keyboard jog is off
   function reportKeyboardJogOff() {
     if (!root.keyboardJogOffMessageTimer.running) {
-      Logging.log(qsTr("Keyboard jog is off: press KEYBOARD JOG to enable it."), LogLevel.Error);
+      Logging.log(qsTr("Keyboard jog is off: press KEYBOARD JOG to enable it."), LogLevel.Warn);
     }
     root.keyboardJogOffMessageTimer.restart();
   }
