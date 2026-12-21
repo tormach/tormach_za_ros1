@@ -335,6 +335,8 @@ def _real_moveit(ik_result):
     m._movej_handler = types.SimpleNamespace(
         call_movej_ik_server=call_movej_ik_server
     )
+    # the FK check of the solution needs the joints_to_pose service; test_moveit_interface covers it
+    m._movej_ik_fits = lambda joints, target: True
     return m
 
 

@@ -5,18 +5,22 @@ from robot_ui.pathpilot.robot.preview.rviz_config import RvizConfig
 
 def test_existing_rviz_layout_gains_preview_displays_once(tmp_path):
     default = tmp_path / 'default.rviz'
-    default.write_text('''Visualization Manager:
+    default.write_text(
+        '''Visualization Manager:
   Displays:
     - {Name: Program Path, Marker Topic: /toolpath_preview/markers}
     - {Name: Program Progress, Marker Topic: /toolpath_preview/progress_markers}
     - {Name: Jog History, Marker Topic: /toolpath_preview/jog_markers}
-''')
+'''
+    )
     custom = tmp_path / 'custom.rviz'
-    custom.write_text('''Visualization Manager:
+    custom.write_text(
+        '''Visualization Manager:
   Displays:
     - {Name: My Display, Marker Topic: /my_markers}
     - {Name: Program Path, Marker Topic: /toolpath_preview/markers}
-''')
+'''
+    )
 
     config = RvizConfig()
     config.ensurePreviewDisplays(str(custom), str(default))

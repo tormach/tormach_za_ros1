@@ -161,7 +161,7 @@ def main(argv):
         ['xacro'] + argv,
         check=True,
         stdout=subprocess.PIPE,
-        universal_newlines=True,
+        text=True,
     ).stdout
     path = calibration_path()
     if not path or not os.path.exists(path):

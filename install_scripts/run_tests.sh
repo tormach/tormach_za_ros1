@@ -147,8 +147,8 @@ fi
 if ${RUN_TESTS:-false}; then
     # Build and run the tests
     source $SETUP_SCRIPT
-    catkin run_tests -p 1 --status-rate 0.1 --cmake-args -Werror=dev
-    catkin_test_results
+    catkin run_tests -p 1 --continue-on-failure --status-rate 0.1 --cmake-args -Werror=dev
+    catkin_test_results --verbose
 fi
 
 if ${BUILD_DOCS:-false}; then

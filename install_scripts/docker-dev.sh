@@ -492,6 +492,11 @@ if [[ -v SECRET_SERVICE && "$SECRET_SERVICE" == "True" ]]; then
     DOCKER_RUN_OPTS+=(-e PATHPILOT_USE_SECRET_SERVICE="True")
 fi
 
+# Newer hosts (e.g. Ubuntu 26.04) have no /etc/timezone; /etc/localtime is enough there
+if test -e /etc/timezone; then
+    DOCKER_RUN_OPTS+=(-v /etc/timezone:/etc/timezone:ro)
+fi
+
 # Check for existing containers
 EXISTING="$(docker ps -aq --filter=name=^/${CONTAINER_NAME}$)"
 RUNNING=false
@@ -683,7 +688,6 @@ else
             -v /var/run/systemd/journal/socket:/var/run/systemd/journal/socket \
             -v /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v /etc/timezone:/etc/timezone:ro \
             -v /etc/localtime:/etc/localtime:ro \
             -w $PWD \
             -h ${CONTAINER_NAME} --name ${CONTAINER_NAME} \

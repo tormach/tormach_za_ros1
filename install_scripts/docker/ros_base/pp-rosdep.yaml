@@ -226,10 +226,10 @@ python3-pyside6:
 python3-qasync:
   debian:
       pip:
-        packages: [qasync]
+        packages: [qasync==0.28.0]
   ubuntu:
       pip:
-        packages: [qasync]
+        packages: [qasync==0.28.0]
 udisks2:
   debian: [udisks2]
   ubuntu: [udisks2]

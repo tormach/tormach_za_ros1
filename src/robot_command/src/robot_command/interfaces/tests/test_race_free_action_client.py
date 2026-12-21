@@ -1,4 +1,5 @@
 """The SimpleActionClient send_goal / result race (2026-11-13 movej hang) and its fix."""
+
 import threading
 import time
 
@@ -31,12 +32,16 @@ class InstantServer:
         gh = FakeGoalHandle()
         t = threading.Thread(target=transition_cb, args=(gh,))
         t.start()
-        t.join(0.2)  # the result arrives while the caller is still inside send_goal
+        t.join(
+            0.2
+        )  # the result arrives while the caller is still inside send_goal
         return gh
 
 
 def _client(cls):
-    c = cls.__new__(cls)  # no ROS node: set up what send_goal/_handle_transition use
+    c = cls.__new__(
+        cls
+    )  # no ROS node: set up what send_goal/_handle_transition use
     if cls is RaceFreeSimpleActionClient:
         c._send_lock = threading.RLock()
     c.action_client = InstantServer()
@@ -48,7 +53,9 @@ def _client(cls):
 
 def _send(c):
     done = []
-    c.send_goal('goal', done_cb=lambda status, result: done.append((status, result)))
+    c.send_goal(
+        'goal', done_cb=lambda status, result: done.append((status, result))
+    )
     for _ in range(100):
         if done:
             break

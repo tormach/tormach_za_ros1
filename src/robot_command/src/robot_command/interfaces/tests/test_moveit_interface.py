@@ -152,6 +152,9 @@ def _moveit(ik_result, fk):
     ik_result) is stubbed and joints_to_pose computes the FK of the model."""
     m = MoveItInterface.__new__(MoveItInterface)
     m.joint_names = ['joint_%d' % i for i in range(1, 7)]
+    m._calibrated_chain = (
+        False  # a nominal robot (no robot description to read here)
+    )
     m._movej_handler = types.SimpleNamespace(
         call_movej_ik_server=lambda target: ik_result
     )
@@ -271,12 +274,8 @@ def test_generic_planning_failure_codes_have_operator_text(code):
 
 
 # ---------------------------------------------------------- movej on a calibrated robot
-import os  # noqa: E402
-import xml.etree.ElementTree as ET  # noqa: E402
-
 import numpy as np  # noqa: E402
 
-from robot_command.rpl import Pose as RplPose  # noqa: E402
 from robot_command.tormach_planner import ros_glue  # noqa: E402
 
 PyKDL = pytest.importorskip('PyKDL')

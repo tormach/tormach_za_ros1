@@ -155,15 +155,6 @@ class MoveCommand:
         # program line of the move (planning errors of a blended sequence name its lines)
         self.line = self._program_line()
 
-    @staticmethod
-    def _program_line():
-        """Line of the program statement being executed (None outside a program)."""
-        try:
-            pos = InterpreterProcess.interp_process()._last_position
-            return pos[0] if pos and pos[0] else None
-        except Exception:  # noqa: BLE001 - no interpreter process (tests, MDI)
-            return None
-
     def _handle_move_error_context(self):
         error_code = self._error_context.get_error_context()
         exc_type = self.error_context_exception_map.get(

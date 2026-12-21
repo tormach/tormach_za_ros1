@@ -209,7 +209,7 @@ def test_with_real_xacro_the_nominal_output_is_identical(tmp_path):
             ['xacro'] + args,
             check=True,
             stdout=subprocess.PIPE,
-            universal_newlines=True,
+            text=True,
         ).stdout
     except subprocess.CalledProcessError:
         pytest.skip(
@@ -219,7 +219,7 @@ def test_with_real_xacro_the_nominal_output_is_identical(tmp_path):
         [sys.executable, SCRIPT] + args,
         check=True,
         stdout=subprocess.PIPE,
-        universal_newlines=True,
+        text=True,
         env=env,
     ).stdout
     assert got == want
@@ -251,7 +251,7 @@ def test_with_real_xacro_the_nominal_output_is_identical(tmp_path):
         [sys.executable, SCRIPT] + args,
         check=True,
         stdout=subprocess.PIPE,
-        universal_newlines=True,
+        text=True,
         env=env,
     ).stdout
     assert got.splitlines()[1].startswith('<!-- robot calibration applied: ')

@@ -25,8 +25,12 @@ module = importlib.machinery.SourceFileLoader(
 def test_static_program_frames_transform_pose_without_live_frame_writes():
     target = ProgramTarget('pose', (0.3, 0, 0, 0, 0, 0))
     move = ProgramMove(
-        'movel', target, 1, 1,
-        user_frame='table', tool_frame='tcp',
+        'movel',
+        target,
+        1,
+        1,
+        user_frame='table',
+        tool_frame='tcp',
         user_frame_pose=ProgramTarget('pose', (0.1, 0, 0, 0, 0, 0)),
         tool_frame_pose=ProgramTarget('pose', (0.01, 0, 0, 0, 0, 0)),
     )
@@ -56,7 +60,11 @@ def test_existing_frame_is_resolved_without_selecting_it_live():
 def test_static_tool_frame_offsets_sampled_tcp():
     target = ProgramTarget('joints', (0, 0, 0, 0, 0, 0))
     move = ProgramMove(
-        'movej', target, 1, 1, tool_frame='tcp',
+        'movej',
+        target,
+        1,
+        1,
+        tool_frame='tcp',
         tool_frame_pose=ProgramTarget('pose', (0.01, 0, 0, 0, 0, 0)),
     )
     pose = RosPose()
@@ -110,8 +118,7 @@ def test_program_trace_records_without_a_preview_entry_target():
         pose.position.x = x
         node._on_pose(SimpleNamespace(pose=pose))
 
-    assert node._progress.snapshot() == [[(0.1, 0.0, 0.0),
-                                          (0.11, 0.0, 0.0)]]
+    assert node._progress.snapshot() == [[(0.1, 0.0, 0.0), (0.11, 0.0, 0.0)]]
 
 
 def test_named_motion_targets_have_waypoint_markers():
@@ -134,15 +141,19 @@ def test_named_motion_targets_have_waypoint_markers():
 def test_waypoint_name_visited_in_two_frames_has_two_markers():
     target = ProgramTarget('pose', (0.1, 0, 0, 0, 0, 0))
     moves = [
-        ProgramMove('movel', target, 1, 1, target_name='corner',
-                    user_frame='frame_a'),
-        ProgramMove('movel', target, 2, 1, target_name='corner',
-                    user_frame='frame_b'),
+        ProgramMove(
+            'movel', target, 1, 1, target_name='corner', user_frame='frame_a'
+        ),
+        ProgramMove(
+            'movel', target, 2, 1, target_name='corner', user_frame='frame_b'
+        ),
     ]
     node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
     node.world_frame = 'world'
     node._target_xyz = lambda target, move: (
-        0.1 if move.user_frame == 'frame_a' else 0.2, 0, 0
+        0.1 if move.user_frame == 'frame_a' else 0.2,
+        0,
+        0,
     )
 
     markers = node._waypoint_markers(moves)
@@ -151,15 +162,21 @@ def test_waypoint_name_visited_in_two_frames_has_two_markers():
     assert [marker.pose.position.x for marker in markers[::2]] == [0.1, 0.2]
 
 
-@pytest.mark.parametrize('strict, expected_scales', [
-    (False, [1.0, 0.1]),
-    (True, [1.0]),
-])
+@pytest.mark.parametrize(
+    'strict, expected_scales',
+    [
+        (False, [1.0, 0.1]),
+        (True, [1.0]),
+    ],
+)
 def test_cartesian_preview_retries_only_non_strict_planning_failures(
     strict, expected_scales
 ):
     move = ProgramMove(
-        'movel', ProgramTarget('pose', (0, 0, 0, 0, 0, 0)), 1, 1,
+        'movel',
+        ProgramTarget('pose', (0, 0, 0, 0, 0, 0)),
+        1,
+        1,
         parameters={'strict_limits': strict},
     )
     node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
@@ -171,11 +188,16 @@ def test_cartesian_preview_retries_only_non_strict_planning_failures(
 
     def plan(request):
         scales.append(request.motion_plan_request.max_velocity_scaling_factor)
-        code = (MoveItErrorCodes.SUCCESS if len(scales) == 2
-                else MoveItErrorCodes.PLANNING_FAILED)
-        return SimpleNamespace(motion_plan_response=SimpleNamespace(
-            error_code=SimpleNamespace(val=code), trajectory='planned'
-        ))
+        code = (
+            MoveItErrorCodes.SUCCESS
+            if len(scales) == 2
+            else MoveItErrorCodes.PLANNING_FAILED
+        )
+        return SimpleNamespace(
+            motion_plan_response=SimpleNamespace(
+                error_code=SimpleNamespace(val=code), trajectory='planned'
+            )
+        )
 
     node._plan = plan
     if strict:
@@ -208,10 +230,12 @@ def test_frame_change_during_run_keeps_markers_until_stop():
     node._on_frame_changed()
     assert not cleared
     assert node._pending == 'triangle.py'
-    node._on_state(SimpleNamespace(
-        state=InterpreterState.STATE_STOPPED,
-        context=InterpreterState.CONTEXT_UNDEFINED,
-    ))
+    node._on_state(
+        SimpleNamespace(
+            state=InterpreterState.STATE_STOPPED,
+            context=InterpreterState.CONTEXT_UNDEFINED,
+        )
+    )
     assert started == ['triangle.py']
 
 
@@ -238,7 +262,9 @@ def test_latched_nonzero_position_loads_and_caches_program_source(tmp_path):
 
 
 def test_empty_program_clears_preview_without_notice(monkeypatch):
-    monkeypatch.setattr(module.rospy, 'get_param', lambda name, default: default)
+    monkeypatch.setattr(
+        module.rospy, 'get_param', lambda name, default: default
+    )
     node = module.ToolpathPreviewNode.__new__(module.ToolpathPreviewNode)
     node._lock = Lock()
     node._trace_lock = Lock()
@@ -251,9 +277,9 @@ def test_empty_program_clears_preview_without_notice(monkeypatch):
     node._check_cancelled = lambda revision: None
     node._publish_clear = lambda: None
     notices = []
-    node._notice = SimpleNamespace(publish=lambda message: notices.append(
-        message.data
-    ))
+    node._notice = SimpleNamespace(
+        publish=lambda message: notices.append(message.data)
+    )
 
     node._generate('program.py', 1)
 

@@ -11,6 +11,7 @@ Here a lock is held from publishing the goal until self.gh is set, and the trans
 take the same lock, so they always see the new handle. ActionClient invokes these handlers outside its own
 list mutex, so the lock order is the same everywhere (no deadlock).
 """
+
 import threading
 
 import actionlib

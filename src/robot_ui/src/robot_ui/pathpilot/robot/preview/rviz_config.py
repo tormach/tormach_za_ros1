@@ -120,7 +120,9 @@ class RvizConfig(QObject):
             if not missing:
                 return
             with open(default_path) as f:
-                defaults = ruamel.yaml.load(f, Loader=ruamel.yaml.RoundTripLoader)
+                defaults = ruamel.yaml.load(
+                    f, Loader=ruamel.yaml.RoundTripLoader
+                )
             for item in defaults['Visualization Manager']['Displays']:
                 if item.get('Marker Topic') in missing:
                     displays.append(deepcopy(item))
@@ -134,11 +136,18 @@ class RvizConfig(QObject):
                 ruamel.yaml.dump(config, f, Dumper=ruamel.yaml.RoundTripDumper)
             os.chmod(temporary, os.stat(config_path).st_mode)
             os.replace(temporary, config_path)
-        except (OSError, KeyError, TypeError, ValueError,
-                ruamel.yaml.YAMLError) as exc:
+        except (
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            ruamel.yaml.YAMLError,
+        ) as exc:
             rospy.logwarn(
                 'Could not add program preview to RViz config %s: %s. '
-                'Recreate the config in Preview Settings.', config_path, exc
+                'Recreate the config in Preview Settings.',
+                config_path,
+                exc,
             )
         finally:
             if temporary and os.path.exists(temporary):

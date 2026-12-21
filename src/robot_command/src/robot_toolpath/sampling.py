@@ -70,8 +70,11 @@ def trajectory_chunk(
         )
         for t in sorted(segment_times):
             if (
-                not include_knots and t != last_time and t not in required
-                and times and t - times[-1] < interval_s - 1e-9
+                not include_knots
+                and t != last_time
+                and t not in required
+                and times
+                and t - times[-1] < interval_s - 1e-9
             ):
                 continue
             if len(times) >= max_points:
