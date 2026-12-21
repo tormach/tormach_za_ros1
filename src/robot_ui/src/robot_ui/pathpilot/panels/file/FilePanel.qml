@@ -45,7 +45,8 @@ FilePanelBase {
             return;
           }
           Handlers.program.loadProgram(path);
-          Handlers.app.switchPanel(Panels.MainPanel);
+          // a new program is empty: open it where blocks are added
+          Handlers.app.switchPanel(Panels.ConversationalPanel);
         }, qsTr("creating new program"));
     }
 
