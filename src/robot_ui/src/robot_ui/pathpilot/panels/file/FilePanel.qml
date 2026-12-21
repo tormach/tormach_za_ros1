@@ -7,6 +7,7 @@ import pathpilot.controls
 import pathpilot.handlers
 import pathpilot.file
 import pathpilot.logging
+import pathpilot.robot.program
 
 FilePanelBase {
   id: root
@@ -33,7 +34,13 @@ FilePanelBase {
         return;
       }
       Handlers.conversational.commitChanges(function () {
-          if (!Handlers.conversational.createProgramFile(path)) {
+          // the file may have appeared while the unsaved-changes prompt was open
+          var result = Handlers.conversational.createProgramFile(path);
+          if (result === ProgramTemplateItem.AlreadyExists) {
+            Logging.log(qsTr("Cannot create program %1: a file with this name already exists in this folder.").arg(path), LogLevel.Error);
+            return;
+          }
+          if (result !== ProgramTemplateItem.Created) {
             Logging.log(qsTr("Couldn't create program %1").arg(path), LogLevel.Error);
             return;
           }

@@ -433,15 +433,16 @@ QtObject {
 
   /**
   Write a new program file from the default template; does not load it.
+  Never replaces an existing file. Returns a ProgramTemplateItem.CreateResult.
   */
-  function createProgramFile(path: string): bool {
+  function createProgramFile(path: string): int {
     var templates = programTemplates.templates;
     for (var i = 0; i < templates.length; ++i) {
       if (templates[i].name == Config.data.conversational.defaultProgramTemplate) {
-        return templates[i].apply(path);
+        return templates[i].create(path);
       }
     }
-    return false;
+    return ProgramTemplateItem.CreateFailed;
   }
 
   function createDefaultProgram() {

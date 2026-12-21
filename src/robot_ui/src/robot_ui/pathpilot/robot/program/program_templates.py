@@ -27,6 +27,12 @@ class TemplateType(IntEnum):
         return switch.get(name, TemplateType.UnknownTemplate)
 
 
+class CreateResult(IntEnum):
+    Created = 0
+    AlreadyExists = auto()
+    CreateFailed = auto()
+
+
 QML_IMPORT_NAME = 'pathpilot.robot.program'
 QML_IMPORT_MAJOR_VERSION = 1
 QML_IMPORT_MINOR_VERSION = 0
@@ -36,6 +42,7 @@ QML_IMPORT_MINOR_VERSION = 0
 @QmlUncreatable("ProgramTemplateItem is not creatable in QML")
 class ProgramTemplateItem(QObject):
     QEnum(TemplateType)
+    QEnum(CreateResult)
     nameChanged = Signal(str)
     titleChanged = Signal(str)
     descriptionChanged = Signal(str)
@@ -114,23 +121,42 @@ class ProgramTemplateItem(QObject):
         self._path = value
         self.pathChanged.emit(value)
 
-    @Slot(str, result=bool)
-    def apply(self, target_path):
+    def _program_text(self, target_path):
         name, _ = os.path.splitext(os.path.basename(target_path))
         source_path = os.path.join(self._path, PROGRAM_FILE_NAME)
+        with open(source_path) as f:
+            data = f.read()
+        # NOTE: it might be pretty cool to use Jinja 2 here
+        return data.replace('program_name', name)
 
+    @Slot(str, result=bool)
+    def apply(self, target_path):
         try:
-            with open(source_path) as f:
-                data = f.read()
-            data = data.replace(
-                'program_name', name
-            )  # NOTE: it might be pretty cool to use Jinja 2 here
+            data = self._program_text(target_path)
             with open(target_path, 'w') as f:
                 f.write(data)
         except OSError as e:
             rospy.logwarn(f"Could not create program from template: {e}")
             return False
         return True
+
+    @Slot(str, result=int)
+    def create(self, target_path):
+        """Write a new program from the template; never replaces an existing file.
+
+        The file is created exclusively, so a file that appeared at target_path after
+        the caller checked the name (e.g. saved by another dialog) is left untouched.
+        """
+        try:
+            data = self._program_text(target_path)
+            with open(target_path, 'x') as f:
+                f.write(data)
+        except FileExistsError:
+            return CreateResult.AlreadyExists
+        except OSError as e:
+            rospy.logwarn(f"Could not create program from template: {e}")
+            return CreateResult.CreateFailed
+        return CreateResult.Created
 
 
 QML_IMPORT_NAME = 'pathpilot.robot.program'
