@@ -4,7 +4,7 @@ from PySide6.QtQml import QJSValue
 from PySide6.QtCore import Property, Signal, Slot
 from PySide6.QtQml import QPyQmlParserStatus, QmlElement, QmlUncreatable
 
-from robot_frame import FrameClient
+from robot_frame import FrameClient, FrameError
 
 from ...qt_helpers import MultiSlot
 from .. import Pose
@@ -136,7 +136,10 @@ class Frames(QPyQmlParserStatus):
 
     @Slot(str, str)
     def renameFrame(self, old_name, new_name):
-        self._client.rename_frame(old_name, new_name)
+        try:
+            self._client.rename_frame(old_name, new_name)
+        except FrameError as e:
+            rospy.logerr(f'Renaming frame {old_name} failed: {e}')
 
     @Slot()
     def clearFrames(self):
