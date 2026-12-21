@@ -168,7 +168,7 @@ MainPanelBase {
     property var callback
 
     heading: qsTr("Missing frames")
-    description: qsTr("The program uses frames that do not exist. It will stop when it reaches a line that uses one of them. Create the frames in the Frames tab or correct the names in the program.")
+    description: qsTr("The program uses frames that do not exist. Changing to or reading a missing frame stops the program at that line, unless the program has created the frame by then. A waypoint recorded in a missing frame is used relative to the active frame. Create the frames in the Frames tab or correct the names in the program.")
     continueText: qsTr("Run anyway")
     abortText: qsTr("Cancel")
     onContinueClicked: callback()

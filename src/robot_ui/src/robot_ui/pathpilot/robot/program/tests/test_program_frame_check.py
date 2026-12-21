@@ -52,3 +52,25 @@ def test_no_messages_when_all_frames_exist_or_file_is_missing(tmpdir):
         == []
     )
     assert check.missingFrames(str(tmpdir.join('none.py')), [], []) == []
+
+
+def test_marks_frames_the_program_may_create_first(tmpdir):
+    program = tmpdir.join('program.py')
+    program.write(
+        """\
+def main():
+    if get_digital_in(1):
+        set_user_frame("fixture", p[0, 0, 0, 0, 0, 0])
+    change_user_frame("fixture")
+    change_user_frame("table")
+    set_user_frame("table", p[0, 0, 0, 0, 0, 0])
+"""
+    )
+
+    messages = ProgramFrameCheck().missingFrames(str(program), [], [])
+
+    assert messages == [
+        'Line 4: User frame "fixture" (change_user_frame) - the program creates '
+        'this frame, maybe not before this line',
+        'Line 5: User frame "table" (change_user_frame)',
+    ]

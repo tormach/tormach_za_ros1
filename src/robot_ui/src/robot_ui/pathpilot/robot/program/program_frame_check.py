@@ -35,9 +35,15 @@ class ProgramFrameCheck(QObject):
             else self.tr("Tool frame")
         )
         if reference.usage == 'waypoint':
-            return self.tr(
+            message = self.tr(
                 "Line {0}: {1} \"{2}\" (recorded with a waypoint)"
             ).format(reference.line, kind, reference.name)
-        return self.tr("Line {0}: {1} \"{2}\" ({3})").format(
-            reference.line, kind, reference.name, reference.usage
-        )
+        else:
+            message = self.tr("Line {0}: {1} \"{2}\" ({3})").format(
+                reference.line, kind, reference.name, reference.usage
+            )
+        if not reference.certain:
+            message += self.tr(
+                " - the program creates this frame, maybe not before this line"
+            )
+        return message
