@@ -30,17 +30,16 @@ GridLayout {
     return root.parent;
   }
 
+  // Walks the visible, enabled items of the form, including the delegates a view has
+  // created. Read-only items are no inputs. Inputs this cannot see (in popups, or in view
+  // delegates that are not created) must be covered by the form's addUpdateEnabled.
   function hasInvalidInput(item) {
     // skip the buttons themselves, their enabled state depends on this result
-    if (!item || item === root || !item.visible || !item.enabled) {
+    if (!item || item === root || !item.visible || !item.enabled || item.readOnly === true) {
       return false;
     }
     if (item.error === true) {
       return true;
-    }
-    // do not descend into views, their delegates are no form inputs
-    if (item.delegate !== undefined) {
-      return false;
     }
     for (var i = 0; i < item.children.length; ++i) {
       if (root.hasInvalidInput(item.children[i])) {
