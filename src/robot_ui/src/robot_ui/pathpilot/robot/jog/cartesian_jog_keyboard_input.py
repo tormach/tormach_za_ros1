@@ -5,11 +5,16 @@ from PySide6.QtCore import (
     Qt,
     Slot,
 )
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QmlElement
 
 from ...core import GlobalShortcuts
 from ...qt_helpers import ensure_cleanup
-from .keyboard_jog_focus import key_belongs_to_focus, focus_uses_navigation_key
+from .keyboard_jog_focus import (
+    application_is_active,
+    focus_uses_navigation_key,
+    key_belongs_to_focus,
+)
 
 QML_IMPORT_NAME = 'pathpilot.robot.jog'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -90,6 +95,9 @@ class CartesianJogKeyboardInput(QObject):
         self._c_plus_pressed = False
         self._rapid_active = False
 
+        QGuiApplication.instance().applicationStateChanged.connect(
+            self._on_application_state_changed
+        )
         ensure_cleanup(self._cleanup)
 
     @Property(GlobalShortcuts, notify=globalShortcutsChanged)
@@ -252,11 +260,13 @@ class CartesianJogKeyboardInput(QObject):
         return False
 
     def handle_key_release_event(self, _obj, event):
+        # whatever has the focus now: a jog key that is held stops when
+        # it is released
         if not self._enabled:
             return False
 
         if event.isAutoRepeat():
-            return True
+            return event.key() in self.JOG_KEYS
 
         if not (event.modifiers() & Qt.ShiftModifier) and self._rapid_active:
             self._rapid_active = False
@@ -353,6 +363,11 @@ class CartesianJogKeyboardInput(QObject):
         if self._rapid_active:
             self._rapid_active = False
             self.rapidActiveChanged.emit(self._rapid_active)
+
+    @Slot(Qt.ApplicationState)
+    def _on_application_state_changed(self, state):
+        if not application_is_active(state):
+            self._stop()
 
     @Slot()
     def _cleanup(self):

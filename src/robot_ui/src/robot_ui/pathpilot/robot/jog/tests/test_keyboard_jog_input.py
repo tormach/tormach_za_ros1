@@ -209,3 +209,111 @@ def test_rotation_key_jogs_while_a_table_has_the_focus(cartesian_input, focus):
         None, press(Qt.Key_BracketLeft)
     )
     assert cartesian_input.cMinusPressed
+
+
+@pytest.mark.parametrize('class_name', ['QQuickTextInput', 'QQuickFlickable'])
+def test_cartesian_jog_stops_when_released_after_focus_moved(
+    cartesian_input, focus, class_name
+):
+    cartesian_input.enabled = True
+    assert cartesian_input.handle_key_press_event(None, press(Qt.Key_Right))
+
+    focus['item'] = FakeFocusItem(class_name)
+
+    assert cartesian_input.handle_key_release_event(None, release(Qt.Key_Right))
+    assert not cartesian_input.xPlusPressed
+
+
+def test_joint_jog_stops_when_released_after_focus_moved(joint_input, focus):
+    joint_input.enabled = True
+    assert joint_input.handle_key_press_event(None, press(Qt.Key_9))
+
+    focus['item'] = FakeFocusItem('QQuickTextInput')
+
+    assert joint_input.handle_key_release_event(None, release(Qt.Key_9))
+    assert not joint_input.decrementPressed
+
+
+def test_disabling_stops_a_held_cartesian_jog_key(cartesian_input):
+    cartesian_input.enabled = True
+    cartesian_input.handle_key_press_event(None, press(Qt.Key_PageDown))
+
+    cartesian_input.enabled = False
+
+    assert not cartesian_input.zMinusPressed
+
+
+@pytest.mark.parametrize(
+    'state', [Qt.ApplicationInactive, Qt.ApplicationHidden]
+)
+def test_held_jog_key_stops_when_the_ui_loses_the_keyboard(
+    joint_input, cartesian_input, state
+):
+    joint_input.enabled = True
+    cartesian_input.enabled = True
+    joint_input.handle_key_press_event(None, press(Qt.Key_0))
+    cartesian_input.handle_key_press_event(None, press(Qt.Key_Left))
+
+    # no release arrives once another window has the keyboard
+    joint_input._on_application_state_changed(state)
+    cartesian_input._on_application_state_changed(state)
+
+    assert not joint_input.incrementPressed
+    assert not cartesian_input.xMinusPressed
+
+
+def test_held_jog_key_keeps_jogging_while_the_ui_is_active(cartesian_input):
+    cartesian_input.enabled = True
+    cartesian_input.handle_key_press_event(None, press(Qt.Key_Left))
+
+    cartesian_input._on_application_state_changed(Qt.ApplicationActive)
+
+    assert cartesian_input.xMinusPressed
+
+
+def test_auto_repeat_release_of_other_keys_is_not_taken(
+    joint_input, cartesian_input
+):
+    joint_input.enabled = True
+    cartesian_input.enabled = True
+    repeat = QKeyEvent(
+        QEvent.KeyRelease, Qt.Key_Backspace, Qt.NoModifier, '', True
+    )
+
+    assert not joint_input.handle_key_release_event(None, repeat)
+    assert not cartesian_input.handle_key_release_event(None, repeat)
+
+
+class RecordingHandler:
+    def __init__(self):
+        self.pressed, self.released = [], []
+
+    def handle_key_press_event(self, _obj, event):
+        self.pressed.append(event.key())
+        return False
+
+    def handle_key_release_event(self, _obj, event):
+        self.released.append(event.key())
+        return False
+
+
+def test_release_in_a_text_field_reaches_the_jog_handlers(qapp):
+    from PySide6.QtCore import QObject
+
+    from robot_ui.pathpilot.core.global_shortcuts import GlobalShortcuts
+
+    shortcuts = GlobalShortcuts()
+    handler = RecordingHandler()
+    shortcuts.register_shortcut_handler(handler)
+    field = QObject()
+    field.setObjectName('textField')
+
+    shortcuts.eventFilter(field, press(Qt.Key_Right))
+    shortcuts.eventFilter(field, release(Qt.Key_Right))
+    shortcuts.eventFilter(
+        field,
+        QKeyEvent(QEvent.KeyRelease, Qt.Key_A, Qt.NoModifier, '', True),
+    )
+
+    assert handler.pressed == []  # typing into the field never jogs
+    assert handler.released == [Qt.Key_Right]

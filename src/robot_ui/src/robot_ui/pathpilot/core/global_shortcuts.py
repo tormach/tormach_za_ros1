@@ -37,17 +37,24 @@ class GlobalShortcuts(QObject):
         self._timer.stop()
 
     def eventFilter(self, obj, event):
-        if obj.objectName() in self.IGNORED_OBJECT_NAMES or isinstance(
-            obj, QQuickWindow
-        ):
+        if isinstance(obj, QQuickWindow):
             pass
 
         elif event.type() == QEvent.KeyPress:
+            if obj.objectName() in self.IGNORED_OBJECT_NAMES:
+                return super().eventFilter(obj, event)
             for handler in self._shortcut_handlers:
                 if handler.handle_key_press_event(obj, event):
                     return True
 
         elif event.type() == QEvent.KeyRelease:
+            # also in a text field: a key pressed elsewhere may be released
+            # after the focus moved there
+            if (
+                obj.objectName() in self.IGNORED_OBJECT_NAMES
+                and event.isAutoRepeat()
+            ):
+                return super().eventFilter(obj, event)
             for handler in self._shortcut_handlers:
                 if handler.handle_key_release_event(obj, event):
                     return True

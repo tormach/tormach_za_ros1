@@ -60,3 +60,8 @@ def focus_uses_navigation_key(event):
     obj = _focus_object()
     return obj is not None and bool(obj.property('usesNavigationKeys'))
 
+
+def application_is_active(state):
+    """False once the UI has lost the keyboard: key releases no longer
+    arrive, so a held jog key must stop."""
+    return state == Qt.ApplicationActive
