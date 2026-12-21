@@ -503,3 +503,19 @@ def test_single_block_one_stop_per_statement(tmpdir):
     # statements separated by a semicolon are two statements
     flags = single_block_flags(save_program(tmpdir, 'def main():\n' + source))
     assert sorted(flags) == [(2, True), (3, True), (3, True)]
+
+
+def test_single_block_stops_at_stored_frame_changes(tmpdir):
+    source = """\
+from robot_command import rpl
+    set_user_frame("table", p[0, 0, 0, 0, 0, 0])
+    set_tool_frame("tool")
+    rpl.set_user_frame("table")
+    change_user_frame("table")
+    change_tool_frame("tool")
+    with user_frame("table"):
+        pass
+    frame = get_user_frame("table")
+"""
+    # saving or clearing a stored frame stops, selecting the active frame does not
+    assert stops_in(tmpdir, source) == [1, 2, 3]

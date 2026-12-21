@@ -23,7 +23,7 @@ msgid "msg_single_block_text"
 msgstr "Execute Single Block"
 
 msgid "msg_single_block_tooltip"
-msgstr "<b>@@:</b> When active (LED - on), modifies the behavior of Cycle Start to execute <b><i>one command</i></b> of the robot program. Program execution is then paused, the Cycle Start LED will flash, prompting the user to execute the next command. This feature may be turned on or off before running a program or during program execution. <span color='#16861f'><i>NOTE: Single block stops only before moves, outputs, gripper commands, waits (sleep, sync) and operator commands (notify, input, pause). Comments, definitions, assignments and settings such as units and frames run without a stop.</i></span>"
+msgstr "<b>@@:</b> When active (LED - on), modifies the behavior of Cycle Start to execute <b><i>one command</i></b> of the robot program. Program execution is then paused, the Cycle Start LED will flash, prompting the user to execute the next command. This feature may be turned on or off before running a program or during program execution. <span color='#16861f'><i>NOTE: Single block stops only before moves, outputs, gripper commands, waits (sleep, sync), operator commands (notify, input, pause) and commands that save or clear a user or tool frame. Comments, definitions, assignments and settings such as units and the active frame run without a stop.</i></span>"
 
 msgid "msg_optional_pause_text"
 msgstr "Optional Pause Execution"

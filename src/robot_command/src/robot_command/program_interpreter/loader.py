@@ -12,10 +12,10 @@ from .internal_exceptions import ProgramExit
 
 
 # Single block stops before a statement that calls one of these commands: commands that act on
-# the robot or the cell (motion, outputs, gripper, other machines), wait, or need the operator.
-# Settings and data (units, frames, blending, params, waypoints) and queries take effect at the
-# next of these commands, so single block runs them without a stop, like imports, definitions,
-# comments, assignments and other plain Python.
+# the robot or the cell (motion, outputs, gripper, other machines), wait, need the operator, or
+# save or clear a stored frame. Other settings and data (units, frame selection, blending, params,
+# waypoints) and queries take effect at the next of these commands, so single block runs them
+# without a stop, like imports, definitions, comments, assignments and other plain Python.
 SINGLE_BLOCK_COMMANDS = frozenset(
     (
         'movel',
@@ -35,6 +35,10 @@ SINGLE_BLOCK_COMMANDS = frozenset(
         'pathpilot_mdi',
         'pathpilot_cycle_start',
         'pathpilot_abort',
+        'set_user_frame',
+        'set_tool_frame',
+        'set_work_offset',
+        'set_tool_offset',
     )
 )
 
