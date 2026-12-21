@@ -1,5 +1,7 @@
 import ast
 import os
+import sys
+from importlib.machinery import PathFinder
 
 import pathlib
 from robot_command.rpl import (
@@ -87,9 +89,19 @@ class SingleBlockClassifier:
     Of a compound statement (if, while, for, with, def) only its own expressions count, the
     statements in its body have their own helper calls. A statement is one stop however many
     commands it calls: single block pauses before it and Cycle Start runs all of it.
+
+    A call of code imported from another file in the program's folder (a module that the
+    interpreter finds only there) is a stop too, as are calls through names assigned its
+    results: the commands in that code have no stops of their own. Functions defined in the
+    program are not, their bodies have their own stops.
     """
 
-    def __init__(self, tree):
+    def __init__(self, tree, program_dir=None):
+        self._program_dir = (
+            os.path.abspath(program_dir) if program_dir else None
+        )
+        # top-level module name -> found only in the program folder
+        self._user_modules = {}
         # names that are or hold commands, names bound by imports -> full dotted path
         self._commands = set(SINGLE_BLOCK_COMMANDS)
         self._imports = {}
@@ -113,6 +125,9 @@ class SingleBlockClassifier:
                     if alias.name != '*':
                         name = alias.asname or alias.name
                         self._imports[name] = f'{node.module}.{alias.name}'
+                    elif self._is_user_module(node.module):
+                        for name in self._module_names(node.module):
+                            self._imports[name] = f'{node.module}.{name}'
             elif isinstance(node, ast.Assign):
                 assignments.append((node.targets, node.value))
             elif isinstance(
@@ -135,6 +150,55 @@ class SingleBlockClassifier:
                         ):
                             self._commands.add(sub.id)
                             changed = True
+
+    def _is_user_module(self, module):
+        top = module.partition('.')[0]
+        if top not in self._user_modules:
+            other_paths = [
+                path
+                for path in sys.path
+                if path and os.path.abspath(path) != self._program_dir
+            ]
+            self._user_modules[top] = (
+                self._program_dir is not None
+                and top not in sys.builtin_module_names
+                and PathFinder.find_spec(top, [self._program_dir]) is not None
+                and PathFinder.find_spec(top, other_paths) is None
+            )
+        return self._user_modules[top]
+
+    def _module_names(self, module):
+        """Top-level names of a module in the program folder, for a star import."""
+        path = os.path.join(self._program_dir, *module.split('.'))
+        for file_name in (path + '.py', os.path.join(path, '__init__.py')):
+            try:
+                tree = ast.parse(pathlib.Path(file_name).read_text())
+            except (OSError, SyntaxError, ValueError):
+                continue
+            names = set()
+            for node in tree.body:
+                if isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    names.add(node.name)
+                elif isinstance(node, (ast.Assign, ast.Import, ast.ImportFrom)):
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Name):
+                            names.add(sub.id)
+                        elif isinstance(sub, ast.alias) and sub.name != '*':
+                            names.add((sub.asname or sub.name).split('.')[0])
+            return names
+        return set()
+
+    def _refers_to_user_code(self, node):
+        """True if a name or attribute chain is code imported from the program folder."""
+        path = _dotted_path(node)
+        if path is None:
+            return False
+        root = path.partition('.')[0]
+        return root in self._imports and self._is_user_module(
+            self._imports[root]
+        )
 
     def _refers_to_command(self, node):
         """True if a name or attribute chain is a command, holds one or is the rpl module."""
@@ -164,6 +228,8 @@ class SingleBlockClassifier:
             parent = self._parents.get(sub)
             if isinstance(parent, ast.Attribute):
                 continue  # part of a longer chain, which is checked itself
+            if self._refers_to_user_code(sub):
+                return True  # its results too: objects with methods that move
             if (
                 isinstance(parent, ast.Call)
                 and parent.func is sub
@@ -183,9 +249,9 @@ class SingleBlockClassifier:
 
     def _is_command_call(self, call):
         func = call.func
-        if isinstance(
-            func, (ast.Name, ast.Attribute)
-        ) and self._refers_to_command(func):
+        if isinstance(func, (ast.Name, ast.Attribute)) and (
+            self._refers_to_command(func) or self._refers_to_user_code(func)
+        ):
             return True
         if (
             isinstance(func, ast.Subscript)
@@ -367,7 +433,7 @@ class ProgramLoader:
 
     @staticmethod
     def _insert_helper_function_calls(tree, program_node, path):
-        classifier = SingleBlockClassifier(tree)
+        classifier = SingleBlockClassifier(tree, os.path.dirname(path))
         import_from = ast.ImportFrom(
             module=__name__,
             names=[

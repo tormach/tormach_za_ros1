@@ -519,3 +519,61 @@ from robot_command import rpl
 """
     # saving or clearing a stored frame stops, selecting the active frame does not
     assert stops_in(tmpdir, source) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    'imports, call',
+    [
+        ('import cell_moves', 'cell_moves.load_part()'),
+        ('import cell_moves as moves', 'moves.load_part()'),
+        ('from cell_moves import load_part', 'load_part()'),
+        ('from cell_moves import load_part as load', 'load()'),
+        ('from cell_moves import *', 'load_part()'),
+        ('from cell_moves import Gripper', 'gripper.open()'),
+        ('from cell_lib import cell_moves', 'cell_moves.load_part()'),
+        ('import cell_lib.cell_moves', 'cell_lib.cell_moves.load_part()'),
+    ],
+)
+def test_single_block_stops_at_calls_of_other_program_files(
+    tmpdir, imports, call
+):
+    code = 'class Gripper:\n    def open(self):\n        pass\n\n\ndef load_part():\n    pass\n'
+    tmpdir.join('cell_moves.py').write(code)
+    tmpdir.mkdir('cell_lib').join('__init__.py').write('')
+    tmpdir.join('cell_lib', 'cell_moves.py').write(code)
+    source = f"""\
+{imports}
+    x = 1
+    {call}
+"""
+    if 'gripper' in call:
+        source = source.replace('x = 1', 'gripper = Gripper()')
+        assert stops_in(tmpdir, source) == [1, 2]  # creating it may move too
+    else:
+        assert stops_in(tmpdir, source) == [2]
+
+
+def test_single_block_no_stop_at_calls_of_program_functions_and_libraries(
+    tmpdir,
+):
+    tmpdir.join('json.py').write('def dumps(value):\n    pass\n')
+    source = """\
+import json
+import os.path
+from math import sqrt
+
+
+def local_helper():
+    movel(p)
+
+
+def main():
+    json.dumps({})
+    os.path.join("a", "b")
+    sqrt(2.0)
+    local_helper()
+"""
+    # json: the standard library module comes first on the path, not the file in the folder;
+    # local_helper has its own stop at movel
+    stops = single_block_stops(save_program(tmpdir, source))
+    assert [line for line, stop in sorted(stops.items()) if stop] == [7]
