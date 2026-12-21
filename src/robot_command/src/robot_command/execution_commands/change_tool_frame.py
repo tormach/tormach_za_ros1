@@ -7,6 +7,7 @@ from ..interfaces import ToolFrameInterfaceSingleton
 class ChangeToolFrame(ChangeFrameCommand):
     name = 'change_tool_frame'
     FRAME_INTERFACE = ToolFrameInterfaceSingleton
+    FRAME_KIND = 'tool'
 
     def __init__(self, name: Union[str, None]):
         """

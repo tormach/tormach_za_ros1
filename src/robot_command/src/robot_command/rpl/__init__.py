@@ -12,6 +12,7 @@ from .joints import JointsFactory, Joints  # noqa: F401
 from .pose import PoseFactory, Pose  # noqa: F401
 from .exceptions import (  # noqa: F401
     RobotProgramError,
+    FrameNotFoundError,
     MoveError,
     MoveExecutionError,
     MovePlanningError,

@@ -2,6 +2,24 @@ class RobotProgramError(Exception):
     pass
 
 
+class FrameNotFoundError(RobotProgramError):
+    """
+    A program uses a user or tool frame that does not exist.
+    """
+
+    KIND_LABELS = {'user': 'User frame', 'tool': 'Tool frame'}
+
+    def __init__(self, name: str, kind: str = 'user', usage: str = ''):
+        self.frame_name = name
+        self.kind = kind
+        label = self.KIND_LABELS.get(kind, 'Frame')
+        usage = f' ({usage})' if usage else ''
+        super().__init__(
+            f"{label} '{name}'{usage} does not exist. Create it in the "
+            f"Frames tab or correct the name in the program."
+        )
+
+
 class MoveError(RobotProgramError):
     pass
 
