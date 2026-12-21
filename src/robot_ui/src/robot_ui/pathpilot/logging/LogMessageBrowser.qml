@@ -84,7 +84,8 @@ PathPilotTableView {
     }
 
     property string severityString: ""
-    property int clickedRow: -1
+    // text copied by the context menu, taken when the menu opens: rows can move while it is open
+    property string clickedText: ""
     property string message: ""
     property string extendedInfo: ""
     property bool hasExtendedInfo: extendedInfo.length > 0
@@ -103,7 +104,7 @@ PathPilotTableView {
     }
 
     function extractRowData(row) {
-      d.clickedRow = row;
+      d.clickedText = messageDataModel.plainText([d.sourceRow(row)]);
       // note: column may change if reordered by user
       let severityCol = sortFilterModel.fields.indexOf(MessageDataModel.SeverityRole);
       d.severityString = root.model.data(root.model.index(row, severityCol), Qt.DisplayRole);
@@ -170,8 +171,9 @@ PathPilotTableView {
     id: contextMenu
 
     MenuItem {
+      objectName: "copyMessageMenuItem"
       text: qsTr("Copy to clipboard")
-      onClicked: d.copyToClipboard(messageDataModel.plainText([d.sourceRow(d.clickedRow)]))
+      onClicked: d.copyToClipboard(d.clickedText)
     }
 
     MenuItem {

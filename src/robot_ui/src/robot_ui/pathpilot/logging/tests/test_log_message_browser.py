@@ -123,6 +123,24 @@ def test_detail_follows_the_selected_message(browser, qtbot):
     assert detail(browser) == plain(older)
 
 
+def test_context_menu_copies_the_clicked_message_after_new_messages(
+    browser, qtbot
+):
+    older, newer = make_message('older', 1), make_message('newer', 2)
+    insert(browser, qtbot, older, newer)
+    QGuiApplication.clipboard().clear()
+
+    # right-click the newest message (row 0), then a message arrives while the menu is open
+    QMetaObject.invokeMethod(browser, 'rightClicked', Q_ARG(int, 0))
+    insert(browser, qtbot, make_message('arrived while open', 3))
+    copy_item = browser.findChild(QObject, 'copyMessageMenuItem')
+    assert copy_item is not None
+    QMetaObject.invokeMethod(copy_item, 'clicked')
+    qtbot.wait(1)
+
+    assert QGuiApplication.clipboard().text() == plain(newer)
+
+
 def test_copy_without_selection_copies_visible_messages_in_table_order(
     browser, qtbot
 ):
