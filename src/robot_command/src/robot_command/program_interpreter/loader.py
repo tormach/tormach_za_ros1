@@ -41,30 +41,176 @@ SINGLE_BLOCK_COMMANDS = frozenset(
 # fields of compound statements that hold statements with their own helper calls
 _STATEMENT_FIELDS = ('body', 'orelse', 'finalbody', 'handlers')
 
+RPL_MODULE = 'robot_command.rpl'
+
 
 def _query_status_helper(process, line_number, filename, step_stop=True):
     process.report_position((line_number, filename))
     process.spin_from_injected(step_stop)
 
 
-def is_single_block_stop(node):
-    """True if the statement calls a single block command (by its RPL name, so time.sleep() is
-    not one). Of a compound statement (if, while, for, with, def) only its own expressions count,
-    the statements in its body have their own helper calls."""
-    for field, value in ast.iter_fields(node):
-        if field in _STATEMENT_FIELDS:
-            continue
-        for item in value if isinstance(value, list) else [value]:
-            if not isinstance(item, ast.AST):
-                continue
-            for sub in ast.walk(item):
+def _root_name(node):
+    """The name an attribute, subscript or call chain starts with, or None."""
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _dotted_path(node):
+    """'a.b.c' for an attribute chain of names, else None."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return '.'.join(reversed(parts))
+
+
+class SingleBlockClassifier:
+    """Decides which statements of a program are single block stops.
+
+    A statement is a stop if it calls a single block command or passes one to a call (as in
+    map(movel, targets)). Commands are found by their RPL name and by the other names a program
+    can call them by: imports from the rpl module under another name (from robot_command.rpl
+    import movej as go), attributes of the rpl module under any name it is imported as
+    (rpl.movej, robot_command.rpl.movej) and names assigned anything that holds a command
+    (go = movej; moves = [movel, movej] makes moves[0](p) a stop). Names are resolved for the
+    whole program regardless of scope and order: a name that holds a command anywhere is a
+    command everywhere.
+
+    Of a compound statement (if, while, for, with, def) only its own expressions count, the
+    statements in its body have their own helper calls. A statement is one stop however many
+    commands it calls: single block pauses before it and Cycle Start runs all of it.
+    """
+
+    def __init__(self, tree):
+        # names that are or hold commands, names bound by imports -> full dotted path
+        self._commands = set(SINGLE_BLOCK_COMMANDS)
+        self._imports = {}
+        self._parents = {}
+        self._collect(tree)
+
+    def _collect(self, tree):
+        assignments = []
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                self._parents[child] = node
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname:
+                        self._imports[alias.asname] = alias.name
+                    else:
+                        top = alias.name.split('.')[0]
+                        self._imports[top] = top
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                for alias in node.names:
+                    if alias.name != '*':
+                        name = alias.asname or alias.name
+                        self._imports[name] = f'{node.module}.{alias.name}'
+            elif isinstance(node, ast.Assign):
+                assignments.append((node.targets, node.value))
+            elif isinstance(
+                node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)
+            ):
+                assignments.append(([node.target], node.value))
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                assignments.append(([node.target], node.iter))
+        changed = True
+        while changed:  # until aliases of aliases are found
+            changed = False
+            for targets, value in assignments:
+                if value is None or not self._holds_command(value):
+                    continue
+                for target in targets:
+                    for sub in ast.walk(target):
+                        if (
+                            isinstance(sub, ast.Name)
+                            and sub.id not in self._commands
+                        ):
+                            self._commands.add(sub.id)
+                            changed = True
+
+    def _refers_to_command(self, node):
+        """True if a name or attribute chain is a command, holds one or is the rpl module."""
+        path = _dotted_path(node)
+        if path is not None:
+            root, _, rest = path.partition('.')
+            if root in self._imports:
+                path = '.'.join(filter(None, (self._imports[root], rest)))
+                module, _, command = path.rpartition('.')
                 if (
-                    isinstance(sub, ast.Call)
-                    and isinstance(sub.func, ast.Name)
-                    and sub.func.id in SINGLE_BLOCK_COMMANDS
+                    path == RPL_MODULE
+                    or RPL_MODULE.startswith(path + '.')
+                    or (
+                        module == RPL_MODULE
+                        and command in SINGLE_BLOCK_COMMANDS
+                    )
                 ):
                     return True
-    return False
+        return _root_name(node) in self._commands
+
+    def _holds_command(self, expr):
+        """True if the value of an expression may be or contain a command: it refers to one
+        other than by calling it (in a lambda, calls count too)."""
+        for sub in ast.walk(expr):
+            if not isinstance(sub, (ast.Name, ast.Attribute)):
+                continue
+            parent = self._parents.get(sub)
+            if isinstance(parent, ast.Attribute):
+                continue  # part of a longer chain, which is checked itself
+            if (
+                isinstance(parent, ast.Call)
+                and parent.func is sub
+                and not self._in_lambda(sub, expr)
+            ):
+                continue
+            if self._refers_to_command(sub):
+                return True
+        return False
+
+    def _in_lambda(self, node, top):
+        while node is not top and node in self._parents:
+            node = self._parents[node]
+            if isinstance(node, ast.Lambda):
+                return True
+        return False
+
+    def _is_command_call(self, call):
+        func = call.func
+        if isinstance(
+            func, (ast.Name, ast.Attribute)
+        ) and self._refers_to_command(func):
+            return True
+        if (
+            isinstance(func, ast.Subscript)
+            and _root_name(func) in self._commands
+        ):
+            return True  # moves[0](p)
+        arguments = call.args + [keyword.value for keyword in call.keywords]
+        return any(self._holds_command(argument) for argument in arguments)
+
+    def is_stop(self, node):
+        """True if single block stops before the statement."""
+        for field, value in ast.iter_fields(node):
+            if field in _STATEMENT_FIELDS:
+                continue
+            for item in value if isinstance(value, list) else [value]:
+                if not isinstance(item, ast.AST):
+                    continue
+                if self._calls_command(item):
+                    return True
+        return False
+
+    def _calls_command(self, node):
+        if isinstance(node, ast.Call) and self._is_command_call(node):
+            return True
+        if isinstance(node, ast.Lambda):
+            return False  # runs when it is called, which is checked
+        return any(
+            self._calls_command(child) for child in ast.iter_child_nodes(node)
+        )
 
 
 def _update_reload_required_helper(process):
@@ -217,6 +363,7 @@ class ProgramLoader:
 
     @staticmethod
     def _insert_helper_function_calls(tree, program_node, path):
+        classifier = SingleBlockClassifier(tree)
         import_from = ast.ImportFrom(
             module=__name__,
             names=[
@@ -245,7 +392,7 @@ class ProgramLoader:
                     ast.Name(id=INTERPRETER_PROCESS_NAME, ctx=ast.Load()),
                     ast.Num(n=node_.lineno),
                     ast.Str(s=path),
-                    ast.Constant(value=is_single_block_stop(node_)),
+                    ast.Constant(value=classifier.is_stop(node_)),
                 ],
                 keywords=[],
             )
