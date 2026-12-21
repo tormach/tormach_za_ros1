@@ -40,8 +40,7 @@ class UserFrames(Frames):
             )
             return
         pose = self._cartesian_state.worldPose.toEulerAngles()
-        self._record_undo(name)
-        self._client.set_frame(name, pose)
+        self._set_frame(name, pose)
 
     @MultiSlot(int, [None, float])
     def touchOffAxis(self, axis, value=0.0):
@@ -68,8 +67,7 @@ class UserFrames(Frames):
         new_frame = kdl_frame_to_pose_list(new_frame_f)
         new_frame = self._normalize_frame_pose(new_frame)
         # apply new frame
-        self._record_undo(name)
-        self._client.set_frame(name, new_frame)
+        self._set_frame(name, new_frame)
 
     @Slot(int)
     def resetAxis(self, axis):
@@ -91,5 +89,4 @@ class UserFrames(Frames):
         new_frame = kdl_frame_to_pose_list(new_frame_f)
         new_frame = self._normalize_frame_pose(new_frame)
         # apply new frame
-        self._record_undo(name)
-        self._client.set_frame(name, new_frame)
+        self._set_frame(name, new_frame)

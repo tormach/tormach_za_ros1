@@ -1,4 +1,6 @@
 import copy
+from collections import namedtuple
+from contextlib import contextmanager
 
 import rospy
 from math import log10
@@ -6,10 +8,13 @@ from PySide6.QtQml import QJSValue
 from PySide6.QtCore import Property, Signal, Slot
 from PySide6.QtQml import QPyQmlParserStatus, QmlElement, QmlUncreatable
 
-from robot_frame import FrameClient, FrameError
+from robot_frame import FrameClient, FrameConflictError, FrameError
 
 from ...qt_helpers import MultiSlot
 from .. import Pose
+
+# before/after: frame name -> stored entry or None; *_active: active frame name
+_UndoStep = namedtuple('_UndoStep', 'before after before_active after_active')
 
 QML_IMPORT_NAME = 'pathpilot.robot.frame'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -43,7 +48,7 @@ class Frames(QPyQmlParserStatus):
         self._position_precision = 0
         self._orientation_precision = 0
         self._update_frame_precision()
-        # each entry: (frame name -> earlier entry or None, active frame to restore or None)
+        # each entry: _UndoStep of one successful edit
         self._undo_history = []
 
         self.positionToleranceChanged.connect(self._update_frame_precision)
@@ -128,40 +133,64 @@ class Frames(QPyQmlParserStatus):
 
     @Slot()
     def undo(self):
-        """Revert the last frame change made through this object."""
+        """Revert the last frame change made through this object.
+
+        The step is used up only when the frames are restored. A step whose frames were
+        changed elsewhere since (another client or a program) cannot be undone safely and
+        is dropped."""
         if not self._client or not self._undo_history:
             return
-        items, active_frame = self._undo_history.pop()
-        self.undoPossibleChanged.emit()
-        self._client.restore_frames(items, active_frame)
-
-    def _record_undo(self, *names):
-        """Remember the frames about to be changed so that undo() can restore them."""
-        if not self._client:
+        step = self._undo_history[-1]
+        active_frame = None
+        if (
+            step.before_active != step.after_active
+            and self._client.active_frame == step.after_active
+        ):
+            active_frame = step.before_active
+        try:
+            self._client.restore_frames(
+                step.before, active_frame, expected=step.after
+            )
+        except FrameConflictError as e:
+            rospy.logerr(f'Cannot undo the frame change: {e}')
+        except FrameError as e:
+            rospy.logerr(f'Undo of the frame change failed: {e}')
             return
-        frames = self.frames
-        items = {name: copy.deepcopy(frames.get(name)) for name in names}
-        active_frame = self._client.active_frame
+        self._undo_history.pop()
+        self.undoPossibleChanged.emit()
+
+    @contextmanager
+    def _undoable(self, *names):
+        """Run a frame edit; when it changed the stored frames, remember how to undo it."""
+        if not self._client:
+            yield
+            return
+        before = self._snapshot(names)
+        before_active = self._client.active_frame
+        yield
+        after = self._snapshot(names)
+        if after == before:
+            return
         self._undo_history.append(
-            (items, active_frame if active_frame in items else None)
+            _UndoStep(before, after, before_active, self._client.active_frame)
         )
         del self._undo_history[: -self.MAX_UNDO_STEPS]
         self.undoPossibleChanged.emit()
 
+    def _snapshot(self, names):
+        frames = self.frames
+        return {name: copy.deepcopy(frames.get(name)) for name in names}
+
     @MultiSlot(str, [str, list, Pose], [None, QJSValue, dict])
     def setFrame(self, name, pose, data=None):
         data = data.toVariant() if isinstance(data, QJSValue) else data
-        self._record_undo(name)
         if isinstance(pose, str):
             pose = self._read_pose_string(pose)
-            self._client.set_frame(name, pose, data)
-        elif isinstance(pose, list):
-            pose = pose
-            self._client.set_frame(name, pose, data)
         elif isinstance(pose, Pose):
-            self._client.set_frame(name, pose.toEulerAngles(), data)
-        else:
+            pose = pose.toEulerAngles()
+        elif not isinstance(pose, list):
             raise ValueError(f"Type not supported: {pose}")
+        self._set_frame(name, pose, data)
 
     @Slot(str)
     def deleteFrame(self, name):
@@ -170,22 +199,22 @@ class Frames(QPyQmlParserStatus):
     @Slot(list)
     def deleteFrames(self, names):
         """Delete several frames as one undo step."""
-        self._record_undo(*names)
-        for name in names:
-            self._client.delete_frame(name)
+        with self._undoable(*names):
+            for name in names:
+                self._client.delete_frame(name)
 
     @Slot(str, str)
     def renameFrame(self, old_name, new_name):
-        self._record_undo(old_name, new_name)
         try:
-            self._client.rename_frame(old_name, new_name)
+            with self._undoable(old_name, new_name):
+                self._client.rename_frame(old_name, new_name)
         except FrameError as e:
             rospy.logerr(f'Renaming frame {old_name} failed: {e}')
 
     @Slot()
     def clearFrames(self):
-        self._record_undo(*self.frames.keys())
-        self._client.clear_frames()
+        with self._undoable(*self.frames.keys()):
+            self._client.clear_frames()
 
     @Slot(str, result=list)
     def getFramePose(self, name):
@@ -204,8 +233,14 @@ class Frames(QPyQmlParserStatus):
             return
         pose = self.frames[name]['pose'][:]
         pose[axis] = value
-        self._record_undo(name)
-        self._client.set_frame(name, pose)
+        self._set_frame(name, pose)
+
+    def _set_frame(self, name, pose, data=None):
+        """Store a frame as one undo step."""
+        with self._undoable(name):
+            written = self._client.set_frame(name, pose, data)
+        if not written:
+            rospy.logerr(f'Frame {name} could not be stored.')
 
     def classBegin(self):
         pass
