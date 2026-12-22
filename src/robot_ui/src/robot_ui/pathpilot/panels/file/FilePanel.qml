@@ -6,6 +6,8 @@ import pathpilot.core
 import pathpilot.controls
 import pathpilot.handlers
 import pathpilot.file
+import pathpilot.logging
+import pathpilot.robot.program
 
 FilePanelBase {
   id: root
@@ -23,6 +25,29 @@ FilePanelBase {
           Handlers.program.loadProgram(path);
           Handlers.app.switchPanel(Panels.MainPanel);
         }, qsTr("loading program"));
+    }
+
+    function createProgram(name) {
+      var path = newProgramOperations.newProgramPath(name);
+      if (path === "") {
+        Logging.log(qsTr("Cannot create program %1: the name is empty or already used in this folder.").arg(name), LogLevel.Error);
+        return;
+      }
+      Handlers.conversational.commitChanges(function () {
+          // the file may have appeared while the unsaved-changes prompt was open
+          var result = Handlers.conversational.createProgramFile(path);
+          if (result === ProgramTemplateItem.AlreadyExists) {
+            Logging.log(qsTr("Cannot create program %1: a file with this name already exists in this folder.").arg(path), LogLevel.Error);
+            return;
+          }
+          if (result !== ProgramTemplateItem.Created) {
+            Logging.log(qsTr("Couldn't create program %1").arg(path), LogLevel.Error);
+            return;
+          }
+          Handlers.program.loadProgram(path);
+          // a new program is empty: open it where blocks are added
+          Handlers.app.switchPanel(Panels.ConversationalPanel);
+        }, qsTr("creating new program"));
     }
 
     function conversationalEdit(path) {
@@ -56,6 +81,19 @@ FilePanelBase {
   ProgramFilePopups {
   }
 
+  FileOperations {
+    id: newProgramOperations
+    path: mainFilePanel.navigation.currentPath
+  }
+
+  FileNamePopup {
+    id: newProgramPopup
+    title: qsTr("New Program")
+    onAccepted: function (name) {
+      d.createProgram(name);
+    }
+  }
+
   RowLayout {
     anchors.fill: parent
     anchors.margins: Sizes.doubleMargin
@@ -85,6 +123,21 @@ FilePanelBase {
 
           PathPilotToolTip {
             itemId: "msg_load_program"
+          }
+        }
+
+        PathPilotIconButton {
+          implicitWidth: 180
+          text: qsTr("New Program")
+          icon_: Icons.program.new_
+          enabled: Handlers.conversational.newAllowed
+          onClicked: {
+            newProgramPopup.text = "";
+            newProgramPopup.open();
+          }
+
+          PathPilotToolTip {
+            itemId: "msg_new_program_file"
           }
         }
 

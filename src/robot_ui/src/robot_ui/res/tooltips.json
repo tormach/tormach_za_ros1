@@ -276,6 +276,11 @@
             "longtext_id": "msg_create_new_folder_tooltip",
             "long_width": 300
         },
+        "msg_new_program_file": {
+            "shorttext_id": "msg_new_program_file_text",
+            "longtext_id": "msg_new_program_file_tooltip",
+            "long_width": 300
+        },
         "msg_raname_file": {
             "shorttext_id": "msg_raname_file_text",
             "longtext_id": "msg_raname_file_tooltip",

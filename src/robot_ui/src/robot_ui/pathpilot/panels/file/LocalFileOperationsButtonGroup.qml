@@ -19,6 +19,23 @@ RowLayout {
     filterTextField.forceActiveFocus();
   }
 
+  // rename the loaded program and keep it loaded under the new name
+  function renameLoadedProgram(name) {
+    if (!Handlers.program.loadProgramAllowed) {
+      Logging.log(qsTr("Cannot rename %1 while it is running. Stop the program first.").arg(Handlers.program.info.name), LogLevel.Error);
+      return;
+    }
+    var newPath = fileOperations.path + "/" + fileOperations.renameTarget(name);
+    Handlers.conversational.commitChanges(function () {
+        if (!fileOperations.rename(name)) {
+          Logging.log(qsTr("Couldn't rename file or folder %1").arg(name), LogLevel.Error);
+          return;
+        }
+        Handlers.program.loadProgram(newPath);
+        Handlers.program.info.refreshRecentFiles();
+      }, qsTr("renaming program"));
+  }
+
   readonly property FileOperations fileOperations: FileOperations {
     id: fileOperations
     path: root.pathValid ? root.selection.path : ""
@@ -35,8 +52,8 @@ RowLayout {
   }
 
   PathPilotIconButton {
-    implicitWidth: 150
-    text: qsTr("New")
+    implicitWidth: 180
+    text: qsTr("New Folder")
     icon_: Icons.filepanel.folder
     enabled: root.pathValid
     onClicked: newFolderPopup.open()
@@ -52,6 +69,7 @@ RowLayout {
     enabled: pathValid && singleSelection
     onClicked: {
       fileRenamePopup.text = root.selection.files[0];
+      fileRenamePopup.selectBaseName = root.selection.folderCount === 0;
       fileRenamePopup.open();
     }
     PathPilotToolTip {
@@ -94,7 +112,7 @@ RowLayout {
     id: fileRenamePopup
     onAccepted: function (name) {
       if (Handlers.program.programLoaded && fileOperations.checkCurrentProgram()) {
-        Logging.log(qsTr("Cannot rename currently loaded robot program: %1").arg(Handlers.program.info.name), LogLevel.Warn);
+        root.renameLoadedProgram(name);
         return;
       }
       if (!fileOperations.rename(name)) {
@@ -106,6 +124,7 @@ RowLayout {
 
   FileNamePopup {
     id: newFolderPopup
+    title: qsTr("New Folder")
     onAccepted: function (name) {
       if (!fileOperations.createFolder(name)) {
         Logging.log(qsTr("Couldn't create folder %1").arg(name), LogLevel.Error);

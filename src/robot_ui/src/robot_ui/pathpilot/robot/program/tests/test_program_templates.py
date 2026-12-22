@@ -2,7 +2,10 @@ import os
 import pytest
 
 from PySide6.QtCore import QUrl
-from robot_ui.pathpilot.robot.program.program_templates import TemplateType
+from robot_ui.pathpilot.robot.program.program_templates import (
+    CreateResult,
+    TemplateType,
+)
 
 
 @pytest.fixture
@@ -166,9 +169,91 @@ def turkman():
     )
 
 
+def test_applying_template_returns_true(tmpdir, one_template, templates):
+    templates.searchPaths = [str(one_template)]
+    templates.update()
+    target_path = os.path.join(str(tmpdir.mkdir('pWq')), 'new.py')
+
+    assert templates.templates[0].apply(target_path) is True
+
+
+def test_applying_template_to_missing_folder_returns_false(
+    tmpdir, one_template, templates
+):
+    templates.searchPaths = [str(one_template)]
+    templates.update()
+    target_path = os.path.join(str(tmpdir), 'missing', 'new.py')
+
+    assert templates.templates[0].apply(target_path) is False
+
+
 def test_disabled_template_is_not_added(disabled_template, templates):
     templates.searchPaths = [str(disabled_template)]
 
     templates.update()
 
     assert len(templates.templates) == 0
+
+
+@pytest.fixture
+def empty_template(one_template, templates):
+    templates.searchPaths = [str(one_template)]
+    templates.update()
+    return templates.templates[0]
+
+
+def test_creating_program_from_template_writes_new_file(tmpdir, empty_template):
+    target_path = os.path.join(str(tmpdir.mkdir('cRt')), 'fresh.py')
+
+    result = empty_template.create(target_path)
+
+    assert result == CreateResult.Created
+    with open(target_path) as f:
+        assert f.read() == 'def fresh():\n    pass\n'
+
+
+def test_creating_program_never_replaces_existing_file(tmpdir, empty_template):
+    target = tmpdir.mkdir('eXs').join('taken.py')
+    target.write('keep me')
+
+    result = empty_template.create(str(target))
+
+    assert result == CreateResult.AlreadyExists
+    assert target.read() == 'keep me'
+
+
+def test_creating_program_does_not_follow_dangling_symlink(
+    tmpdir, empty_template
+):
+    folder = tmpdir.mkdir('lNk')
+    link = folder.join('link.py')
+    link.mksymlinkto(folder.join('elsewhere.py'))
+
+    result = empty_template.create(str(link))
+
+    assert result == CreateResult.AlreadyExists
+    assert not folder.join('elsewhere.py').exists()
+
+
+def test_creating_program_in_missing_folder_fails(tmpdir, empty_template):
+    target_path = os.path.join(str(tmpdir), 'missing', 'new.py')
+
+    assert empty_template.create(target_path) == CreateResult.CreateFailed
+
+
+def test_new_program_collision_after_name_check_keeps_other_file(
+    tmpdir, empty_template
+):
+    # New Program checks the name, then waits for the unsaved-changes prompt;
+    # a file saved under that name in the meantime (e.g. by Save As) must survive
+    from robot_ui.pathpilot.file import FileOperations
+
+    folder = tmpdir.mkdir('rAce')
+    path = FileOperations(path=str(folder)).newProgramPath('race')
+    assert path == str(folder.join('race.py'))
+    folder.join('race.py').write('saved by save as')
+
+    result = empty_template.create(path)
+
+    assert result == CreateResult.AlreadyExists
+    assert folder.join('race.py').read() == 'saved by save as'
