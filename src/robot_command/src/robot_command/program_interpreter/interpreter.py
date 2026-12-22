@@ -684,14 +684,16 @@ class InterpreterProcess:
         output += traceback.format_exception_only(type_, value)
         return ''.join(output)
 
-    def spin_from_injected(self):
+    def spin_from_injected(self, step_stop=True):
         """
-        Queue pause if feedhold active, then churns the command queue and
-        blocks as long as the interpreter is in paused state.
+        Queue pause if single stepping and the next statement is a single block stop
+        (step_stop), then churns the command queue and blocks as long as the interpreter is in
+        paused state.
 
         The command is meant to be called by code injected into the robot program between each line.
         """
-        self._pause_if_step_running()  # queue pause if feedhold active
+        if step_stop:
+            self._pause_if_step_running()
         self._spin_while_paused()
 
     @classmethod

@@ -122,11 +122,26 @@ def main():
 
 
 @pytest.fixture
+def step_program(tmpdir):
+    source = '''\
+import time
+
+def main():
+    # single block skips comments and plain Python
+    x = 0.01
+    sleep(x)
+    time.sleep(x)
+    sleep(x)
+'''
+    return write_program(tmpdir, source, 'step_program.py')
+
+
+@pytest.fixture
 def interpreter():
     return ProgramInterpreter()
 
 
-def test_stepping_stopped_program_works(interpreter, sample_program):
+def test_stepping_stopped_program_works(interpreter, step_program):
     states = []
     positions = []
     interpreter.status_update_cb = lambda msg: append_state(
@@ -134,7 +149,7 @@ def test_stepping_stopped_program_works(interpreter, sample_program):
     )
 
     interpreter.start()
-    interpreter.load_program(sample_program)
+    interpreter.load_program(step_program)
     wait_for_commands(
         [(InterpreterState.Idle, None), (InterpreterState.Stopped, None)],
         states,
@@ -147,6 +162,19 @@ def test_stepping_stopped_program_works(interpreter, sample_program):
         ],
         states,
     )
+    # paused before the first command (line 6), the assignment on line 5 ran without a stop
+    assert [p.line_number for p in positions] == [0, 0, 5, 6]
+    assert positions[1].filename == step_program
+    interpreter.step_program()
+    wait_for_commands(
+        [
+            (InterpreterState.Running, InterpreterContext.Program),
+            (InterpreterState.Paused, InterpreterContext.Program),
+        ],
+        states,
+    )
+    # ran line 6 and the plain Python call on line 7, paused before line 8
+    assert [p.line_number for p in positions[4:]] == [7, 8]
     interpreter.stop_program()
     wait_for_commands(
         [
@@ -155,15 +183,7 @@ def test_stepping_stopped_program_works(interpreter, sample_program):
         ],  # running from on_abort
         states,
     )
-    wait_for_num_positions(4, positions)
     interpreter.stop()
-
-    assert positions[0].line_number == 0
-    assert positions[0].filename == ''
-    assert positions[1].line_number == 0
-    assert positions[1].filename == sample_program
-    assert positions[2].line_number == 5
-    assert positions[3].line_number == 6
 
 
 def test_starting_and_stopping_program_works(interpreter, sample_program):
