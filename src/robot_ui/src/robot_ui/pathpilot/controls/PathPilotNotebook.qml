@@ -90,6 +90,8 @@ Page {
 
   TabBar {
     id: bar
+    // touch control: never take the keyboard focus, so arrow keys keep jogging
+    focusPolicy: Qt.NoFocus
     property bool isSyncing: false
     height: dummyTabButton.height + Sizes.singleMargin
     spacing: (root.focusedIndex === -1) ? Sizes.singleSpacing : 0

@@ -6,6 +6,8 @@ import pathpilot.core
 
 TabButton {
   id: root
+  // touch control: never take the keyboard focus, so arrow keys keep jogging
+  focusPolicy: Qt.NoFocus
 
   property int alignment: Qt.AlignBottom
   property bool highlighted: false

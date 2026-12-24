@@ -187,7 +187,7 @@ ColumnLayout {
       implicitWidth: 210
       text: qsTr("Keyboard Jog")
       checked: Handlers.jog.keyboardJogEnabled
-      onClicked: Handlers.jog.keyboardJogEnabled = !Handlers.jog.keyboardJogEnabled
+      onClicked: Config.user.jog.keyboardJog = !Handlers.jog.keyboardJogEnabled
 
       PathPilotToolTip {
         itemId: "msg_keyboard_jog"

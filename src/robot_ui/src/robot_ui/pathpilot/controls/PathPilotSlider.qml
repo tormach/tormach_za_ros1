@@ -29,6 +29,8 @@ RowLayout {
 
   Slider {
     id: slider
+    // touch control: never take the keyboard focus, so arrow keys keep jogging
+    focusPolicy: Qt.NoFocus
     Layout.fillWidth: true
     Layout.alignment: Qt.AlignVCenter
     from: 0.0

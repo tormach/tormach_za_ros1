@@ -64,6 +64,8 @@ Page {
 
   header: TabBar {
     id: bar
+    // touch control: never take the keyboard focus, so arrow keys keep jogging
+    focusPolicy: Qt.NoFocus
     height: dummyTabButton.implicitHeight + Sizes.singleMargin
     spacing: (root.focusedIndex === -1) ? Sizes.singleSpacing : 0
     readonly property int calculatedTabWidth: repeater.model.length > 0 ? (bar.width - (repeater.model.length - 1) * spacing) / repeater.model.length : 0
