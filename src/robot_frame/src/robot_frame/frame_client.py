@@ -108,8 +108,12 @@ class FrameClient:
             return False
         if not self._subscribed:
             return True
+        # the frame node reports "no active frame" (name None) as ''
+        expected = name or ''
         start_time = time.time()
-        while not (self._active_frame_updated and self._active_frame == name):
+        while not (
+            self._active_frame_updated and self._active_frame == expected
+        ):
             rospy.sleep(rospy.Duration.from_sec(self.WAIT_INTERVAL_S))
             current_time = time.time()
             runtime = current_time - start_time

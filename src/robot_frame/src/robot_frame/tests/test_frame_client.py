@@ -631,3 +631,23 @@ def test_restore_frames_can_be_retried_after_a_partial_failure(
     client.restore_frames(before, expected=after)
 
     assert sorted(stored(client)) == ['fixture1', 'other']
+
+
+def test_change_frame_to_none_is_confirmed_by_the_empty_update(
+    renaming_client, monkeypatch
+):
+    """Deactivating (name None) is confirmed by the frame node's '' update, without
+    waiting for the timeout."""
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    monkeypatch.setattr(client, 'UPDATE_TIMEOUT_S', 0.05)
+    monkeypatch.setattr(rospy, 'sleep', lambda _d: None)
+
+    def node_change(req):
+        client._active_frame = req.name or ''
+        client._active_frame_updated = True
+
+    client._change_frame_srv.side_effect = node_change
+
+    assert client.change_frame(None) is True
+    assert client.active_frame == ''
