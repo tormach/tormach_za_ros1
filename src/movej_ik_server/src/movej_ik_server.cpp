@@ -414,14 +414,14 @@ bool MoveJIKServer::handle_arm_config_constraint_service(
   }
 
   std::bitset<8> binary_old_allowed_constraints(allowed_constraints);
-  ROS_WARN("OLD ALLOWED CONFIG MASK IS: %s",
-           binary_old_allowed_constraints.to_string().c_str());
+  ROS_DEBUG("OLD ALLOWED CONFIG MASK IS: %s",
+            binary_old_allowed_constraints.to_string().c_str());
 
   allowed_constraints = req.allowed_arm_configs_mask;
 
   std::bitset<8> binary_allowed_constraints(allowed_constraints);
-  ROS_WARN("NEW ALLOWED CONFIG MASK IS: %s",
-           binary_allowed_constraints.to_string().c_str());
+  ROS_DEBUG("NEW ALLOWED CONFIG MASK IS: %s",
+            binary_allowed_constraints.to_string().c_str());
 
   res.success = true;
   return true;
