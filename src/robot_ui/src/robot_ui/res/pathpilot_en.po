@@ -355,8 +355,8 @@ msgstr "Edit selected program file in conversational editor"
 msgid "msg_edit_program_text"
 msgstr "Edit Program"
 
-msgid "msg_conv_edit_tooltip"
-msgstr "Edit selected program file in code editor"
+msgid "msg_edit_program_tooltip"
+msgstr "Edit selected program file in the code editor"
 
 msgid "msg_remove_frame_text"
 msgstr "Remove Frame"
