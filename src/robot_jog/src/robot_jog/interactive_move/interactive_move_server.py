@@ -54,8 +54,8 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
     MIN_SCALING_CORRECTION_FACTOR = 0.005
     JOG_ACCELERATION_SCALE = 0.5
     # Cartesian jog speeds at 100% jog rate
-    JOG_MAX_LINEAR_VELOCITY = 350 * 0.0254 / 60  # 350 in/min, in m/s
-    JOG_MAX_ANGULAR_VELOCITY = radians(30)  # rad/s
+    JOG_MAX_LINEAR_VELOCITY = 440 * 0.0254 / 60  # 440 in/min, in m/s
+    JOG_MAX_ANGULAR_VELOCITY = radians(38)  # rad/s
     # Joint jog speeds at 100% jog rate (rad/s), so that a joint jog moves the
     # tool about as fast as a Cartesian jog: J1-J3 turn the tool on a lever
     # of 0.35-0.7 m, J4-J6 on 0-0.25 m. Joints not listed jog at the jog
