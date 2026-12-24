@@ -30,7 +30,16 @@ def parse_target(power, type_):
     pose_or_joints = {TargetType.Pose: 'p', TargetType.Joints: 'j'}
     if power.children[0].value != pose_or_joints.get(type_, None):
         return None
+    # only a literal p[...] or j[...], not p.copy(), p[0], p[...].x or p[...][0]
+    if len(power.children) != 2:
+        raise ParseException('Target is not a single list.')
     p_trailer = power.children[1]
+    if (
+        p_trailer.children[0].type != 'operator'
+        or p_trailer.children[0].value != '['
+        or p_trailer.children[1].type != 'subscriptlist'
+    ):
+        raise ParseException('Target is not a list of values.')
 
     # read numbers
     list_node = p_trailer.children[1]
@@ -53,15 +62,23 @@ def parse_target(power, type_):
         if frame_or_arm_config_node_candidate.type == 'string':
             frame, _ = convert_string(frame_or_arm_config_node_candidate.value)
 
-            if len(list_node.children) >= 16:
+            if len(list_node.children) > 14:
+                if len(list_node.children) < 17:
+                    raise ParseException(
+                        'Arm Config must be specified with revolution count.'
+                    )
                 arm_config_node_candidate = list_node.children[14]
                 rev_count_node_candidate = list_node.children[16]
 
-                if (
+                if not (
                     arm_config_node_candidate.type == 'name'
                     and rev_count_node_candidate.type == 'number'
                     and rev_count_node_candidate.value.isdigit()
                 ):
+                    raise ParseException(
+                        'Arm Config and revolution count must be literals.'
+                    )
+                else:
                     if (
                         arm_config_node_candidate.value
                         in arm_config_type_strings
@@ -77,11 +94,13 @@ def parse_target(power, type_):
                     rev_count = int(rev_count_node_candidate.value)
 
         elif frame_or_arm_config_node_candidate.type == 'name':
-            # if parameter list too short, e.g. rev_count missing
+            # if parameter list too short, e.g. rev_count missing, or too long
             if len(list_node.children) <= 14:
                 raise ParseException(
                     'Arm Config must be specified with revolution count.'
                 )
+            if len(list_node.children) > 16:
+                raise ParseException('Pose list has incorrect size.')
 
             if (
                 frame_or_arm_config_node_candidate.value
