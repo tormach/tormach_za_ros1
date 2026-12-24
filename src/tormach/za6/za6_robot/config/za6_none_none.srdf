@@ -45,4 +45,7 @@
     <disable_collisions link1="link_4" link2="link_5" reason="Adjacent"/>
     <disable_collisions link1="link_4" link2="link_6" reason="Never"/>
     <disable_collisions link1="link_5" link2="link_6" reason="Adjacent"/>
+    <disable_collisions link1="lidar_flange" link2="link_3" reason="Never"/>
+    <disable_collisions link1="lidar_flange" link2="link_5" reason="Adjacent"/>
+    <disable_collisions link1="lidar_flange" link2="link_6" reason="Adjacent"/>
 </robot>

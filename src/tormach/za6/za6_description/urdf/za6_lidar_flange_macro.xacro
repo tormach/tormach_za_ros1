@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://ros.org/wiki/xacro">
+  <!--
+    Optional YDLIDAR GS2 on the camera flange (part 51356) with the modified cover.
+
+    The camera flange replaces the standard tool flange; tools still bolt to the
+    same face, so tool0 does not move.  The lidar_flange frame is always present
+    (the SRDFs refer to it); it carries geometry only when enabled.
+
+    enabled: true/false
+    angle:   rotation of the flange lobe about the tool axis, degrees; 0 puts the
+             lobe (and the sensor) on tool +X.
+  -->
+  <xacro:macro name="za6_lidar_flange_macro" params="prefix enabled angle">
+
+    <link name="${prefix}lidar_flange">
+      <xacro:if value="${enabled}">
+        <visual>
+          <geometry>
+            <mesh filename="package://za6_description/meshes/visual/lidar_camera_flange.stl"/>
+          </geometry>
+          <material name="lidar_flange_red">
+            <color rgba="0.80 0.20 0.15 1.0"/>
+          </material>
+        </visual>
+        <visual>
+          <geometry>
+            <mesh filename="package://za6_description/meshes/visual/lidar_camera_cover.stl"/>
+          </geometry>
+          <material name="lidar_cover_grey">
+            <color rgba="0.45 0.45 0.43 1.0"/>
+          </material>
+        </visual>
+        <visual>
+          <geometry>
+            <mesh filename="package://za6_description/meshes/visual/lidar_gs2.stl"/>
+          </geometry>
+          <material name="lidar_sensor_black">
+            <color rgba="0.10 0.10 0.10 1.0"/>
+          </material>
+        </visual>
+        <collision>
+          <geometry>
+            <mesh filename="package://za6_description/meshes/collision/lidar_camera_flange_collision.stl"/>
+          </geometry>
+        </collision>
+      </xacro:if>
+    </link>
+    <joint name="${prefix}flange-lidar_flange" type="fixed">
+      <origin xyz="0 0 0" rpy="0 0 ${radians(angle)}"/>
+      <parent link="${prefix}flange"/>
+      <child link="${prefix}lidar_flange"/>
+    </joint>
+
+    <xacro:if value="${enabled}">
+      <!-- Scan frame: origin where the scan plane leaves the sensor, x along the
+           middle of the fan, y across the fan, z normal to the scan plane.  The
+           plane leans 17 deg toward the tool axis.  From the CAD model; to be
+           calibrated against probed parts. -->
+      <link name="${prefix}lidar"/>
+      <joint name="${prefix}lidar_flange-lidar" type="fixed">
+        <origin xyz="0.04935 0 0.0025" rpy="0 ${radians(-106.98)} 0"/>
+        <parent link="${prefix}lidar_flange"/>
+        <child link="${prefix}lidar"/>
+      </joint>
+    </xacro:if>
+
+  </xacro:macro>
+</robot>
