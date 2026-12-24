@@ -1,6 +1,11 @@
+import copy
+
 import pytest
 import rospy
+from robot_frame_msgs.srv import UpdateFrameResponse
 from std_msgs.msg import String
+
+from robot_frame import FrameError
 
 from unittest.mock import MagicMock
 
@@ -100,11 +105,13 @@ class _FakeStore:
 
     def set_param(self, key, value):
         ns, name = key.split('/', 1)
-        self.data.setdefault(ns, {})[name] = value
+        self.data.setdefault(ns, {})[name] = copy.deepcopy(value)
+        return True
 
     def delete_param(self, key):
         ns, name = key.split('/', 1)
         self.data.get(ns, {}).pop(name, None)
+        return True
 
     def get_param(self, key):
         return self.data.get(key)
@@ -165,3 +172,292 @@ def test_reloading_frames_never_empties_the_dict_a_reader_holds(
 
     assert seen_while_loading == [1]
     assert 'fixture' in subscribed_client.frames
+
+
+FIXTURE1 = {
+    'pose': [1.0, 2.0, 3.0, 0.1, 0.2, 0.3],
+    'data': {'description': "vise"},
+}
+
+
+@pytest.fixture
+def renaming_client(client):
+    """A subscribed client on a config store holding fixture1 and other; the frame node
+    answers an active frame change with the latched active frame update."""
+    client._subscribed = True
+    store = _FakeStore()
+    store.data['test_frames'] = {
+        'fixture1': copy.deepcopy(FIXTURE1),
+        'other': {'pose': [0.0] * 6, 'data': {}},
+    }
+    client._config = MagicMock(wraps=store)
+    client._store = store
+    client._update_frames()
+    client._change_frame_srv.reset_mock()
+
+    def change(req):
+        client._active_frame = req.name
+        client._active_frame_updated = True
+
+    client._change_frame_srv.side_effect = change
+    return client
+
+
+def stored(client):
+    return client._store.data['test_frames']
+
+
+def test_rename_frame_keeps_pose_and_data(renaming_client):
+    client = renaming_client
+
+    client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client) == {
+        'fixtureA': FIXTURE1,
+        'other': {'pose': [0.0] * 6, 'data': {}},
+    }
+    client._config.delete_param.assert_called_once_with('test_frames/fixture1')
+    assert sorted(client.frames) == ['fixtureA', 'other']
+
+
+def test_rename_active_frame_keeps_it_active(renaming_client):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+
+    client.rename_frame('fixture1', 'fixtureA')
+
+    names = [c.args[0].name for c in client._change_frame_srv.call_args_list]
+    assert names == ['fixtureA']
+    assert client.active_frame == 'fixtureA'
+
+
+def test_rename_inactive_frame_leaves_active_frame_alone(renaming_client):
+    client = renaming_client
+    client._active_frame = 'other'
+
+    client.rename_frame('fixture1', 'fixtureA')
+
+    client._change_frame_srv.assert_not_called()
+    assert client.active_frame == 'other'
+
+
+def test_rename_active_frame_unsubscribed_client(client):
+    store = _FakeStore()
+    store.data['test_frames'] = {'fixture1': {'pose': [0.0] * 6, 'data': {}}}
+    client._config = store
+    active = String("fixture1")
+    rospy.wait_for_message = lambda *args, **kwargs: active
+    client._change_frame_srv.reset_mock()
+    client._change_frame_srv.side_effect = lambda req: setattr(
+        active, 'data', req.name
+    )
+
+    client.rename_frame('fixture1', 'fixtureA')
+
+    names = [c.args[0].name for c in client._change_frame_srv.call_args_list]
+    assert names == ['fixtureA']
+    assert list(store.data['test_frames']) == ['fixtureA']
+
+
+def test_rename_to_existing_name_is_refused(renaming_client):
+    with pytest.raises(ValueError):
+        renaming_client.rename_frame('fixture1', 'other')
+    renaming_client._config.set_param.assert_not_called()
+    renaming_client._config.delete_param.assert_not_called()
+
+
+def test_rename_missing_frame_is_refused(renaming_client):
+    with pytest.raises(KeyError):
+        renaming_client.rename_frame('nope', 'fixtureA')
+
+
+def test_rename_active_frame_announces_new_name_before_activating(
+    renaming_client,
+):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    events = []
+    client.frames_changed.append(
+        lambda: events.append(('frames', sorted(client.frames)))
+    )
+    change = client._change_frame_srv.side_effect
+
+    def record_and_change(req):
+        events.append(('active', req.name))
+        change(req)
+
+    client._change_frame_srv.side_effect = record_and_change
+
+    client.rename_frame('fixture1', 'fixtureA')
+
+    assert events == [
+        ('frames', ['fixture1', 'fixtureA', 'other']),
+        ('active', 'fixtureA'),
+    ]
+
+
+def test_rename_refused_write_keeps_the_original(renaming_client):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    before = copy.deepcopy(stored(client))
+    client._config.set_param.side_effect = lambda key, item: False
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client) == before
+    client._config.delete_param.assert_not_called()
+    client._change_frame_srv.assert_not_called()
+    assert client.active_frame == 'fixture1'
+
+
+def test_rename_write_not_stored_as_sent_keeps_the_original(renaming_client):
+    """The write is reported successful but the stored entry is not the frame sent."""
+    client = renaming_client
+    store = client._store
+    client._config.set_param.side_effect = lambda key, item: store.set_param(
+        key, {'pose': [0.0] * 6, 'data': {}}
+    )
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1'] == FIXTURE1
+    # the entry under the new name is not the one written: it is left alone
+    assert 'fixtureA' in stored(client)
+    assert 'test_frames/fixture1' not in [
+        c.args[0] for c in client._config.delete_param.call_args_list
+    ]
+
+
+def test_rename_activation_timeout_keeps_the_original(
+    renaming_client, monkeypatch
+):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    monkeypatch.setattr(client, 'UPDATE_TIMEOUT_S', 0.05)
+    monkeypatch.setattr(rospy, 'sleep', lambda _d: None)
+    calls = []
+
+    def no_update_for_new_name(req):
+        calls.append(req.name)
+        if req.name != 'fixtureA':
+            client._active_frame = req.name
+            client._active_frame_updated = True
+
+    client._change_frame_srv.side_effect = no_update_for_new_name
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1'] == FIXTURE1
+    assert 'fixtureA' not in stored(client)
+    assert client.active_frame == 'fixture1'
+
+
+def test_rename_unrelated_active_update_is_not_a_confirmation(
+    renaming_client, monkeypatch
+):
+    """An active frame update naming another frame (e.g. from another client) does not
+    confirm the rename."""
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    monkeypatch.setattr(client, 'UPDATE_TIMEOUT_S', 0.05)
+    monkeypatch.setattr(rospy, 'sleep', lambda _d: None)
+
+    def unrelated_update(req):
+        client._active_frame = 'other' if req.name == 'fixtureA' else req.name
+        client._active_frame_updated = True
+
+    client._change_frame_srv.side_effect = unrelated_update
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1'] == FIXTURE1
+    assert 'fixtureA' not in stored(client)
+
+
+def test_rename_refused_activation_keeps_the_original(renaming_client):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    change = client._change_frame_srv.side_effect
+
+    def refuse_new_name(req):
+        if req.name == 'fixtureA':
+            return UpdateFrameResponse(success=False)
+        change(req)
+
+    client._change_frame_srv.side_effect = refuse_new_name
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1'] == FIXTURE1
+    assert 'fixtureA' not in stored(client)
+    assert client.active_frame == 'fixture1'
+
+
+def test_rename_delete_failure_keeps_the_original_and_its_activation(
+    renaming_client,
+):
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    store = client._store
+    client._config.delete_param.side_effect = lambda key: (
+        False if key.endswith('/fixture1') else store.delete_param(key)
+    )
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1'] == FIXTURE1
+    assert 'fixtureA' not in stored(client)
+    assert client.active_frame == 'fixture1'
+    names = [c.args[0].name for c in client._change_frame_srv.call_args_list]
+    assert names == ['fixtureA', 'fixture1']
+
+
+def test_rename_keeps_an_original_changed_meanwhile(renaming_client):
+    """Another client edits the original while it is copied: it is not deleted."""
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    store = client._store
+    change = client._change_frame_srv.side_effect
+
+    def edit_elsewhere(req):
+        if req.name == 'fixtureA':
+            store.data['test_frames']['fixture1'] = {
+                'pose': [5.0] * 6,
+                'data': {'description': "vise"},
+            }
+        change(req)
+
+    client._change_frame_srv.side_effect = edit_elsewhere
+
+    with pytest.raises(FrameError):
+        client.rename_frame('fixture1', 'fixtureA')
+
+    assert stored(client)['fixture1']['pose'] == [5.0] * 6
+    assert 'fixtureA' not in stored(client)
+    assert client.active_frame == 'fixture1'
+
+
+def test_set_frame_reports_a_refused_write(subscribed_client):
+    subscribed_client._config.set_param = lambda key, item: False
+
+    assert subscribed_client.set_frame(name='fixture', pose=POSE) is False
+
+
+def test_change_frame_waits_for_the_requested_name(client, monkeypatch):
+    client._subscribed = True
+    monkeypatch.setattr(client, 'UPDATE_TIMEOUT_S', 0.05)
+    monkeypatch.setattr(rospy, 'sleep', lambda _d: None)
+
+    def other_update(req):
+        client._active_frame = 'other'
+        client._active_frame_updated = True
+
+    client._change_frame_srv.side_effect = other_update
+
+    assert client.change_frame('fixtureA') is False
