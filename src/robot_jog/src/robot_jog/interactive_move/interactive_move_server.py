@@ -53,10 +53,21 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
     TF_BUFFER_CACHE_TIME_S = 1200
     MIN_SCALING_CORRECTION_FACTOR = 0.005
     JOG_ACCELERATION_SCALE = 0.5
-    # Cartesian jog speeds at 100% jog rate; joint jogs move at the jog rate
-    # times the joint velocity limits
+    # Cartesian jog speeds at 100% jog rate
     JOG_MAX_LINEAR_VELOCITY = 350 * 0.0254 / 60  # 350 in/min, in m/s
     JOG_MAX_ANGULAR_VELOCITY = radians(30)  # rad/s
+    # Joint jog speeds at 100% jog rate (rad/s), so that a joint jog moves the
+    # tool about as fast as a Cartesian jog: J1-J3 turn the tool on a lever
+    # of 0.35-0.7 m, J4-J6 on 0-0.25 m. Joints not listed jog at the jog
+    # rate times their velocity limit.
+    JOG_MAX_JOINT_VELOCITY = {
+        'joint_1': radians(19),
+        'joint_2': radians(19),
+        'joint_3': radians(19),
+        'joint_4': radians(56),
+        'joint_5': radians(44),
+        'joint_6': radians(75),
+    }
     # distance of the target of a continuous linear jog, m
     JOG_CONTINUOUS_DISTANCE = 0.4
     # a joint this close to its limit (rad) is what stopped a jog
@@ -107,6 +118,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._continuous = False
         self._rotation_jog = False
         self._jogged_joints = []  # joints a joint jog moves
+        self._target_joint_names = []  # joint order of a joint target
         self._jog_name = 'Jog'  # e.g. 'Cartesian jog X+', for the messages
         self._stop_reason = None  # (status, message) if the plan stops early
         self._status = JogStatus.OK
@@ -254,6 +266,8 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
                     limits + 'max_trans_vel'
                 )
             vel = min(vel, 1.0)
+        else:
+            vel *= self._joint_jog_speed_fraction(self._targets[-1])
         # MAX VEL limits jogs as it limits program moves; the controller does
         # not scale jog moves, so apply it when planning the jog
         maxvel = rospy.get_param(self.MAXVEL_SCALE_PARAM, 1.0)
@@ -639,6 +653,7 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
         self._set_status(JogStatus.OK)
         self._continuous = continuous
         self._targets = [values]
+        self._target_joint_names = list(names)
         # joints the jog moves, to tell the user when one stops at its limit
         self._jogged_joints = (
             [n for n, v in jv.items() if v != 0.0 and n in self._free_joints]
@@ -724,6 +739,25 @@ class InteractiveMoveServer(InteractiveMoveBase, TargetType):
             ):
                 at_limit.append(name)
         return at_limit
+
+    def _joint_jog_speed_fraction(self, values):
+        """the jog speed cap of the moving joints as a fraction of their
+        velocity limits (the lowest, if several joints move)"""
+        if not self._target_joint_names:
+            return 1.0
+        current = self._current_joints()
+        fraction = 1.0
+        for name, value in zip(self._target_joint_names, values):
+            cap = self.JOG_MAX_JOINT_VELOCITY.get(name)
+            if cap is None or abs(value - current.get(name, value)) < 1e-9:
+                continue
+            limit = rospy.get_param(
+                f'/robot_description_planning/joint_limits/{name}/max_velocity',
+                None,
+            )
+            if limit:
+                fraction = min(fraction, cap / limit)
+        return fraction
 
     def _current_joints(self):
         state = self._joints_to_pose.get_current_joint_state()

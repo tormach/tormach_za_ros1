@@ -358,6 +358,79 @@ def test_joint_jog_speed_is_jog_rate_times_max_vel(move, jograte, maxvel):
     )
 
 
+JOINTS = ['joint_1', 'joint_2', 'joint_3', 'joint_4', 'joint_5', 'joint_6']
+VEL_LIMITS = [1.8, 2.8, 3.5, 4.0, 5.2, 8.4]
+
+
+def joint_jog_params(move, jograte, maxvel):
+    params = {
+        f'/robot_description_planning/joint_limits/{n}/max_velocity': v
+        for n, v in zip(JOINTS, VEL_LIMITS)
+    }
+    params[move.JOGRATE_PARAM] = jograte
+    params[move.MAXVEL_SCALE_PARAM] = maxvel
+    return params
+
+
+def start_joint_jog(move, moved):
+    """jog the joints in moved (index -> offset rad) from all zero"""
+    patch_moveit_joints(move, JOINTS, [0.0] * 6, 0.001)
+    target = [0.0] * 6
+    for i, offset in moved.items():
+        target[i] = offset
+    move._targets = [target]
+    move._target_joint_names = JOINTS
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+
+@pytest.mark.parametrize("joint", range(6))
+def test_joint_jog_speed_is_capped_per_joint(move, joint):
+    patch_params(joint_jog_params(move, 1.0, 1.0))
+    start_joint_jog(move, {joint: 0.1})
+
+    cap = move.JOG_MAX_JOINT_VELOCITY[JOINTS[joint]]
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(
+        cap / VEL_LIMITS[joint]
+    )
+
+
+def test_joint_jog_caps_are_tool_speeds_like_cartesian_jog(move):
+    # the long-lever joints are the slow ones
+    caps = move.JOG_MAX_JOINT_VELOCITY
+    assert max(caps[j] for j in JOINTS[:3]) < min(caps[j] for j in JOINTS[3:])
+
+
+def test_joint_jog_cap_is_scaled_by_jog_rate_and_max_vel(move):
+    patch_params(joint_jog_params(move, 0.5, 0.2))
+    start_joint_jog(move, {0: -0.1})
+
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(
+        0.5 * 0.2 * move.JOG_MAX_JOINT_VELOCITY['joint_1'] / VEL_LIMITS[0]
+    )
+
+
+def test_joint_move_uses_the_lowest_cap_of_the_moving_joints(move):
+    patch_params(joint_jog_params(move, 1.0, 1.0))
+    start_joint_jog(move, {0: 0.1, 5: 0.5})  # e.g. move to a marker
+
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(
+        min(
+            move.JOG_MAX_JOINT_VELOCITY['joint_1'] / VEL_LIMITS[0],
+            move.JOG_MAX_JOINT_VELOCITY['joint_6'] / VEL_LIMITS[5],
+        )
+    )
+
+
+def test_joint_without_a_cap_jogs_at_the_jog_rate(move):
+    patch_params({move.JOGRATE_PARAM: 0.5, move.MAXVEL_SCALE_PARAM: 1.0})
+    patch_moveit_joints(move, ['other_joint'], [0.0], 0.001)
+    move._targets = [[0.1]]
+    move._target_joint_names = ['other_joint']
+    move._on_jog_execute_received(JogExecute(execute=True))
+
+    assert move._moveit.max_velocity_scaling_factor == pytest.approx(0.5)
+
+
 def test_cartesian_jog_speed_is_scaled_by_max_vel(move):
     max_trans_vel = 1.0
     patch_params(
