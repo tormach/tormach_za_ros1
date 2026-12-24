@@ -46,11 +46,11 @@ ERR_CONFIGURATION = (
     'Use movej to change the arm configuration first, or choose a different target.',
 )
 ERR_JOINT_LIMIT = (
-    'the path would take {joint} past its joint limit',
+    'the path would take {joint} past its joint limit{values}',
     'Move the target or add a waypoint so that the path stays within the joint limits.',
 )
 ERR_PASSES_JOINT_LIMIT = (
-    '{joint} would pass its limit',
+    '{joint} would pass its limit{values}',
     'Move the target away from the joint limit.',
 )
 ERR_SINGULARITY = (
@@ -72,7 +72,7 @@ ERR_NO_JOINT_SOLUTION = (
     'Check the target, the active user and tool frames, and the arm configuration.',
 )
 ERR_TARGET_OUTSIDE_LIMITS = (
-    'the {joint}target is outside the joint limits',
+    'the {joint}target{value} is outside the joint limits{values}',
     'Choose a target within the joint limits.',
 )
 ERR_PATH_TOO_FAST = (
@@ -174,6 +174,12 @@ def error_text(e):
         m = re.match(r'joint_?(\d+)$', name or '')
         return f'J{m.group(1)}' if m else name or default
 
+    def range_deg(d):
+        # ' (lower to upper deg)', '' if the error does not carry the limits
+        if d.get('lower_deg') is None or d.get('upper_deg') is None:
+            return ''
+        return ' ({:.1f} to {:.1f} deg)'.format(d['lower_deg'], d['upper_deg'])
+
     if kind == 'spin':
         if info.get('start_outside_range'):
             cause = ERR_SPIN_START_RANGE[0]
@@ -210,9 +216,19 @@ def error_text(e):
                     ),
                     ERR_SINGULAR_JOINT_LIMIT[1],
                 )
+            detail = diag.get('detail') or {}
+            values = (
+                ' (it would need {:.1f} deg, limit {:.1f} deg)'.format(
+                    detail['value_deg'], detail['limit_deg']
+                )
+                if detail.get('value_deg') is not None
+                and detail.get('limit_deg') is not None
+                else ''
+            )
             return (
                 ERR_JOINT_LIMIT[0].format(
-                    joint=joint_name(diag.get('joint'), 'a joint')
+                    joint=joint_name(diag.get('joint'), 'a joint'),
+                    values=values,
                 ),
                 ERR_JOINT_LIMIT[1],
             )
@@ -224,14 +240,21 @@ def error_text(e):
             joint = joint_name(info.get('joint'), '')
             return (
                 ERR_TARGET_OUTSIDE_LIMITS[0].format(
-                    joint=f'{joint} ' if joint else ''
+                    joint=f'{joint} ' if joint else '',
+                    value=(
+                        ' {:.1f} deg'.format(info['value_deg'])
+                        if info.get('value_deg') is not None
+                        else ''
+                    ),
+                    values=range_deg(info),
                 ),
                 ERR_TARGET_OUTSIDE_LIMITS[1],
             )
         if 'would pass its limit' in msg:
             return (
                 ERR_PASSES_JOINT_LIMIT[0].format(
-                    joint=joint_name(info.get('joint'), 'a joint')
+                    joint=joint_name(info.get('joint'), 'a joint'),
+                    values=range_deg(info),
                 ),
                 ERR_PASSES_JOINT_LIMIT[1],
             )

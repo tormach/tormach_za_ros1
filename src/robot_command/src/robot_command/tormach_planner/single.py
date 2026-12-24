@@ -314,6 +314,8 @@ def limit_error(chain, j):
         'limits',
         f'{chain.joint_names[j]} would pass its limit',
         joint=chain.joint_names[j],
+        lower_deg=float(np.degrees(chain.lower[j])),
+        upper_deg=float(np.degrees(chain.upper[j])),
     )
 
 
@@ -699,6 +701,9 @@ def check_joint_target(q, chain):
                     name, np.degrees(x), np.degrees(lo), np.degrees(hi)
                 ),
                 joint=name,
+                value_deg=float(np.degrees(x)),
+                lower_deg=float(np.degrees(lo)),
+                upper_deg=float(np.degrees(hi)),
             )
 
 

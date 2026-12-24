@@ -364,14 +364,16 @@ def test_output_passing_a_joint_limit_names_the_joint(chain, monkeypatch):
             PlanOptions(),
         )
     assert str(e.value) == 'joint_6 would pass its limit'
+    lo, hi = np.degrees(chain.lower[5]), np.degrees(chain.upper[5])
+    limits = f'({lo:.1f} to {hi:.1f} deg)'
     assert ros_glue.error_text(e.value) == (
-        'J6 would pass its limit',
+        f'J6 would pass its limit {limits}',
         'Move the target away from the joint limit.',
     )
     assert ros_glue.cannot_be_planned(
         ros_glue.line_name(12, 'line'), ros_glue.error_text(e.value)
     ) == (
-        'line 12 (movel) cannot be planned: J6 would pass its limit. '
+        f'line 12 (movel) cannot be planned: J6 would pass its limit {limits}. '
         'Move the target away from the joint limit.'
     )
 
