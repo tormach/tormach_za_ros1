@@ -72,6 +72,7 @@ PathPilotPanel {
       paused: (Handlers.program.interpreterState === ProgramInterpreter.PausedState || Handlers.program.interpreterState === ProgramInterpreter.PausedActiveState)
       running: Handlers.program.interpreterState === ProgramInterpreter.RunningState
       onClicked: {
+        Handlers.jog.keyboardJogEnabled = false;
         if (running) {
           return;
         }

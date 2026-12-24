@@ -177,5 +177,22 @@ ColumnLayout {
       text: qsTr("Clear Path History")
       onClicked: Handlers.jog.jogMarkers.clearPathHistory()
     }
+
+    PathPilotButtonWithLed {
+      id: keyboardJog
+      Layout.row: 2
+      Layout.column: 1
+      Layout.columnSpan: 2
+      Layout.fillWidth: true
+      implicitWidth: 210
+      text: qsTr("Keyboard Jog")
+      checked: Handlers.jog.keyboardJogEnabled
+      onClicked: Handlers.jog.keyboardJogEnabled = !Handlers.jog.keyboardJogEnabled
+
+      PathPilotToolTip {
+        itemId: "msg_keyboard_jog"
+        sidePosition: PathPilotToolTip.Side.Left
+      }
+    }
   }
 }

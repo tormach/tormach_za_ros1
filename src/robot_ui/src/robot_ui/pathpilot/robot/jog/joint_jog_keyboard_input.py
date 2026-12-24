@@ -5,10 +5,12 @@ from PySide6.QtCore import (
     Slot,
     Qt,
 )
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QmlElement
 
 from ...core import GlobalShortcuts
 from ...qt_helpers import ensure_cleanup
+from .keyboard_jog_focus import application_is_active, key_belongs_to_focus
 
 QML_IMPORT_NAME = 'pathpilot.robot.jog'
 QML_IMPORT_MAJOR_VERSION = 1
@@ -26,6 +28,16 @@ class JointJogKeyboardInput(QObject):
     INCREMENT_KEY = Qt.Key_0
     DECREMENT_KEY = Qt.Key_9
     RAPID_MODIFIER = Qt.ShiftModifier
+    JOG_KEYS = (
+        SELECT_JOINT1_KEY,
+        SELECT_JOINT2_KEY,
+        SELECT_JOINT3_KEY,
+        SELECT_JOINT4_KEY,
+        SELECT_JOINT5_KEY,
+        SELECT_JOINT6_KEY,
+        INCREMENT_KEY,
+        DECREMENT_KEY,
+    )
 
     globalShortcutsChanged = Signal(GlobalShortcuts)
     enabledChanged = Signal(bool)
@@ -33,6 +45,8 @@ class JointJogKeyboardInput(QObject):
     decrementPressedChanged = Signal(bool)
     rapidActiveChanged = Signal(bool)
     jointSelected = Signal(int, arguments=['index'])
+    # a jog key was pressed while keyboard jog is off
+    jogKeyRefused = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -44,6 +58,9 @@ class JointJogKeyboardInput(QObject):
         self._decrement_pressed = False
         self._rapid_active = False
 
+        QGuiApplication.instance().applicationStateChanged.connect(
+            self._on_application_state_changed
+        )
         ensure_cleanup(self._cleanup)
 
     @Property(GlobalShortcuts, notify=globalShortcutsChanged)
@@ -89,7 +106,12 @@ class JointJogKeyboardInput(QObject):
         return self._rapid_active
 
     def handle_key_press_event(self, _obj, event):
+        if key_belongs_to_focus(event):
+            return False
+
         if not self._enabled:
+            if event.key() in self.JOG_KEYS and not event.isAutoRepeat():
+                self.jogKeyRefused.emit()
             return False
 
         if event.isAutoRepeat():
@@ -129,11 +151,13 @@ class JointJogKeyboardInput(QObject):
         return False
 
     def handle_key_release_event(self, _obj, event):
+        # whatever has the focus now: a jog key that is held stops when
+        # it is released
         if not self._enabled:
             return False
 
         if event.isAutoRepeat():
-            return True
+            return event.key() in self.JOG_KEYS
 
         if not (event.modifiers() & Qt.ShiftModifier) and self._rapid_active:
             self._rapid_active = False
@@ -160,6 +184,11 @@ class JointJogKeyboardInput(QObject):
         if self._rapid_active:
             self._rapid_active = False
             self.rapidActiveChanged.emit(self._rapid_active)
+
+    @Slot(Qt.ApplicationState)
+    def _on_application_state_changed(self, state):
+        if not application_is_active(state):
+            self._stop()
 
     @Slot()
     def _cleanup(self):

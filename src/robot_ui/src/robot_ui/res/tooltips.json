@@ -186,6 +186,11 @@
             "longtext_id": "msg_jog_ignore_probe_tooltip",
             "long_width": 300
         },
+        "msg_keyboard_jog": {
+            "shorttext_id": "msg_keyboard_jog_text",
+            "longtext_id": "msg_keyboard_jog_tooltip",
+            "long_width": 400
+        },
         "msg_exit": {
             "shorttext_id": "msg_exit_text",
             "longtext_id": "msg_exit_tooltip",
