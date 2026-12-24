@@ -175,7 +175,7 @@ def main():
     assert not program.complete
     assert len(program.moves) == 1
     assert program.diagnostics[0]['source']['line'] == 5
-    assert 'preview stops here' in program.diagnostics[0]['message']
+    assert 'only moves' in program.diagnostics[0]['message']
 
 
 def test_bounded_math_loop_expands_current_values_without_execution():
@@ -495,9 +495,7 @@ def main():
 
     assert not program.complete
     assert not program.moves
-    assert (
-        'unsupported top-level assignment' in program.diagnostics[0]['message']
-    )
+    assert 'outside main()' in program.diagnostics[0]['message']
 
 
 def test_numeric_reassignment_does_not_leave_a_stale_local_waypoint():
@@ -548,7 +546,7 @@ def main():
     program = parse_simple_program(side_effect)
     assert not program.complete
     assert not program.moves
-    assert 'top-level' in program.diagnostics[0]['message']
+    assert 'outside main()' in program.diagnostics[0]['message']
 
     forward_reference = '''
 point = p[x, 0, 0, 0, 0, 0]
@@ -560,3 +558,80 @@ def main():
     assert not program.complete
     assert not program.moves
     assert 'numeric literal' in program.diagnostics[0]['message']
+
+
+def test_frame_name_from_a_module_string_constant():
+    program = parse_simple_program(
+        '''
+set_units("mm", "deg")
+FRAME_NAME = "loading_table"
+corner = p[0, 0, 0, 0, 0, 0, FRAME_NAME]
+def main():
+    movej(j[0, 0, 0, 0, 0, 0])
+    change_user_frame(FRAME_NAME)
+    movel(corner)
+    movel(Pose(x=10, frame=FRAME_NAME))
+    exit()
+'''
+    )
+
+    assert program.complete, program.diagnostics
+    assert [move.target.frame for move in program.moves[1:]] == [
+        'loading_table',
+        'loading_table',
+    ]
+    assert program.moves[1].user_frame == 'loading_table'
+
+
+def test_frame_name_from_a_string_assigned_in_main_before_use():
+    program = parse_simple_program(
+        '''
+def main():
+    table = "fixture"
+    other = table
+    set_user_frame(table, p[0.4, 0, 0, 0, 0, 0])
+    change_user_frame(other)
+    notify(table)
+    movej(j[0, 0, 0, 0, 0, 0])
+    movel(p[0.1, 0, 0, 0, 0, 0, table])
+'''
+    )
+
+    assert program.complete, program.diagnostics
+    last = program.moves[-1]
+    assert last.user_frame == 'fixture'
+    assert last.user_frame_pose.values[0] == 0.4
+    assert last.target.frame == 'fixture'
+
+
+def test_frame_name_that_is_only_known_at_run_time_is_not_guessed():
+    reassigned_in_main = '''
+FRAME = "table"
+def main():
+    movej(j[0, 0, 0, 0, 0, 0])
+    change_user_frame(FRAME)
+    FRAME = input("Frame?")
+'''
+    computed = '''
+def main():
+    movej(j[0, 0, 0, 0, 0, 0])
+    name = get_param("frame")
+    movel(p[0, 0, 0, 0, 0, 0, name])
+'''
+    replaced_by_number = '''
+FRAME = "table"
+FRAME = 3
+corner = p[0, 0, 0, 0, 0, 0, FRAME]
+def main():
+    movel(corner)
+'''
+    for source, line in (
+        (reassigned_in_main, 5),
+        (computed, 4),
+        (replaced_by_number, 4),
+    ):
+        program = parse_simple_program(source)
+        assert not program.complete
+        assert program.diagnostics[0]['source']['line'] == line, source
+    program = parse_simple_program(replaced_by_number)
+    assert 'frame name' in program.diagnostics[0]['message']

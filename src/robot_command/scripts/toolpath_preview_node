@@ -68,6 +68,15 @@ def _parsed_gcode(path, mtime_ns, size):
     return parse_gcode(path)
 
 
+class PreviewUnavailable(ValueError):
+    """The program uses something the preview cannot show (normal)."""
+
+
+def _at_line(diagnostic):
+    line = diagnostic.get('source', {}).get('line')
+    return f'line {line}: ' if line else ''
+
+
 class ToolpathPreviewNode:
     POSITION_TOPIC = '/robot_command/program_position'
     STATE_TOPIC = '/robot_command/interpreter_state'
@@ -904,7 +913,10 @@ class ToolpathPreviewNode:
             )
             if not program.moves:
                 if program.diagnostics:
-                    raise ValueError(program.diagnostics[0]['message'])
+                    first = program.diagnostics[0]
+                    raise PreviewUnavailable(
+                        f'{_at_line(first)}{first["message"]}'
+                    )
                 with self._lock:
                     if (
                         self._revision != revision
@@ -1159,10 +1171,10 @@ class ToolpathPreviewNode:
                         f'{failure["message"]}. {fallback}'
                     )
                 if partial_warning:
-                    line = partial_warning.get('source', {}).get('line')
-                    location = f' at line {line}' if line else ''
                     notices.append(
-                        f'Preview stops{location}: {partial_warning["message"]}'
+                        'Preview stops: '
+                        f'{_at_line(partial_warning)}'
+                        f'{partial_warning["message"]}'
                     )
                 if gcode_unverified:
                     notices.append(
@@ -1199,8 +1211,16 @@ class ToolpathPreviewNode:
                 self._publish_clear()
                 with self._trace_lock:
                     self._entry_target_xyz = None
-                self._notice.publish(String(data=f'No preview: {exc}'))
-                rospy.logwarn('TCP preview failed for %s: %s', filename, exc)
+                self._notice.publish(
+                    String(data=f'Preview not available: {exc}')
+                )
+                # An unsupported program is normal; other failures are not.
+                log = (
+                    rospy.logdebug
+                    if isinstance(exc, PreviewUnavailable)
+                    else rospy.logwarn
+                )
+                log('TCP preview failed for %s: %s', filename, exc)
 
 
 def main():

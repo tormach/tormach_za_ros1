@@ -28,6 +28,7 @@ MainPanelBase {
       Layout.fillWidth: true
       Layout.fillHeight: true
       visible: !programUiLoader.visible
+      showProgramNotice: true
     }
 
     ColumnLayout {

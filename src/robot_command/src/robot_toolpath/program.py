@@ -178,6 +178,26 @@ def _number(node, constants=None):
     return value
 
 
+def _text(node, texts=None):
+    """Return a frame name given as a string literal or a known text name."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and texts and node.id in texts:
+        return texts[node.id]
+    raise ProgramSubsetError(
+        'the frame name is not a fixed text; it is only known '
+        'while the program runs'
+    )
+
+
+def _known_text(node, texts):
+    """Return the string a literal or text name holds, else None."""
+    try:
+        return _text(node, texts)
+    except ProgramSubsetError:
+        return None
+
+
 def _literal(node, constants=None):
     if isinstance(node, ast.Constant) and type(node.value) in (
         bool,
@@ -225,7 +245,7 @@ def _subscript_elements(node):
     return node.value.id, [contents]
 
 
-def _target(node, constants=None):
+def _target(node, constants=None, texts=None):
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
@@ -255,11 +275,7 @@ def _target(node, constants=None):
             values[keyword.arg] = keyword.value
         frame = values.get('frame', '')
         if frame:
-            if not isinstance(frame, ast.Constant) or not isinstance(
-                frame.value, str
-            ):
-                raise ProgramSubsetError('pose frame must be a string literal')
-            frame = frame.value
+            frame = _text(frame, texts)
         numbers = [
             _number(value, constants) if isinstance(value, ast.AST) else value
             for value in (values[name] for name in names[:6])
@@ -287,12 +303,7 @@ def _target(node, constants=None):
         )
     frame = ''
     if len(elements) == 7:
-        frame_node = elements[-1]
-        if not isinstance(frame_node, ast.Constant) or not isinstance(
-            frame_node.value, str
-        ):
-            raise ProgramSubsetError('pose frame must be a string literal')
-        frame = frame_node.value
+        frame = _text(elements[-1], texts)
     return ProgramTarget(
         'pose', tuple(_number(item, constants) for item in elements[:6]), frame
     )
@@ -357,6 +368,8 @@ def parse_simple_program(
     )
     waypoints = {}
     constants = {}
+    # Names that hold a string, e.g. FRAME = "table", usable as frame names.
+    texts = {}
     main = None
     diagnostics = []
 
@@ -381,8 +394,15 @@ def parse_simple_program(
             and isinstance(statement.targets[0], ast.Name)
         ):
             name = statement.targets[0].id
+            text = _known_text(statement.value, texts)
+            texts.pop(name, None)
+            if text is not None:
+                texts[name] = text
+                constants.pop(name, None)
+                waypoints.pop(name, None)
+                continue
             try:
-                waypoints[name] = _target(statement.value, constants)
+                waypoints[name] = _target(statement.value, constants, texts)
                 constants.pop(name, None)
             except ProgramSubsetError as target_error:
                 try:
@@ -401,7 +421,8 @@ def parse_simple_program(
                             _diagnostic(
                                 filename,
                                 statement,
-                                'unsupported top-level assignment may affect preview',
+                                'a value set outside main() is only known while the '
+                                'program runs',
                             )
                         )
                     constants.pop(name, None)
@@ -422,7 +443,7 @@ def parse_simple_program(
             _diagnostic(
                 filename,
                 statement,
-                'unsupported top-level statement may affect the preview',
+                'code outside main() cannot be previewed',
             )
         )
 
@@ -474,6 +495,7 @@ def parse_simple_program(
     for name in local_names:
         constants.pop(name, None)
         waypoints.pop(name, None)
+        texts.pop(name, None)
     frame_poses = {'user': {}, 'tool': {}}
     active_frames = {
         'user': default_user_frame,
@@ -503,14 +525,12 @@ def parse_simple_program(
                     'assignment'
                 )
             return scaled(waypoints[node.id])
-        return scaled(_target(node, constants))
+        return scaled(_target(node, constants, texts))
 
     def frame_name(node):
         if isinstance(node, ast.Constant) and node.value is None:
             return ''
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        raise ProgramSubsetError('frame name must be a string literal or None')
+        return _text(node, texts)
 
     def frame_command(call):
         command = call.func.id
@@ -568,6 +588,8 @@ def parse_simple_program(
         frame_poses[frame_kind][name] = ProgramTarget('pose', tuple(values))
 
     def pure_argument(node):
+        if isinstance(node, ast.Name) and node.id in texts:
+            return texts[node.id]
         try:
             return _literal(node, constants)
         except ProgramSubsetError:
@@ -581,6 +603,7 @@ def parse_simple_program(
         if isinstance(statement, tuple):
             name, value = statement
             waypoints.pop(name, None)
+            texts.pop(name, None)
             constants[name] = value
             continue
         if isinstance(statement, ast.For):
@@ -634,12 +657,19 @@ def parse_simple_program(
             and isinstance(statement.targets[0], ast.Name)
         ):
             name = statement.targets[0].id
+            text = _known_text(statement.value, texts)
+            texts.pop(name, None)
+            if text is not None:
+                texts[name] = text
+                waypoints.pop(name, None)
+                constants.pop(name, None)
+                continue
             try:
                 target = (
                     waypoints[statement.value.id]
                     if isinstance(statement.value, ast.Name)
                     and statement.value.id in waypoints
-                    else _target(statement.value, constants)
+                    else _target(statement.value, constants, texts)
                 )
                 waypoints[name] = target
                 constants.pop(name, None)
@@ -657,7 +687,7 @@ def parse_simple_program(
                         _diagnostic(
                             filename,
                             statement,
-                            'preview stops here: unsupported assignment in main()',
+                            'this value is only known while the program runs',
                         )
                     )
                     complete = False
@@ -766,7 +796,8 @@ def parse_simple_program(
                 _diagnostic(
                     filename,
                     statement,
-                    'preview stops here: only sequential motion calls are supported',
+                    'only moves, frame changes and range() loops can be '
+                    'previewed',
                 )
             )
             complete = False
@@ -870,7 +901,8 @@ def parse_simple_program(
                 parameters[keyword.arg] = _literal(keyword.value, constants)
             if parameters.get('probe', 0):
                 raise ProgramSubsetError(
-                    'probing moves depend on contact; preview stops here'
+                    'a probing move ends on contact, so the path after it '
+                    'is not known'
                 )
         except ProgramSubsetError as exc:
             diagnostics.append(_diagnostic(filename, statement, str(exc)))
