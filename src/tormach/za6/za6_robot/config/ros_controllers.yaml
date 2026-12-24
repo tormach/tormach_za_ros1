@@ -38,6 +38,9 @@ position_trajectory_controller:
     stopped_velocity_tolerance: 0.005 # Defaults to 0.01
 
     # NOTE: max acceleration settings should be less than any downstream limits for best results
+    # The controller stops (jog release, Stop) at max_acceleration: keep it at
+    # least the planner's acceleration limits in joint_limits.yaml, or a stop
+    # late in a move overshoots the move's end point, even past a joint limit
     joint_1:
       # Trajectory position tolerance:  enforce w/in +/- rad. along trajectory
       trajectory: 0.05
@@ -55,15 +58,15 @@ position_trajectory_controller:
     joint_4:
       trajectory: 0.05
       goal:       0.017
-      max_acceleration: 10
+      max_acceleration: 40
     joint_5:
       trajectory: 0.05
       goal:       0.017
-      max_acceleration: 12
+      max_acceleration: 48
     joint_6:
       trajectory: 0.05
       goal:       0.017
-      max_acceleration: 20
+      max_acceleration: 80
     tcp_lin:
       max_acceleration: 100
     tcp_rot:
