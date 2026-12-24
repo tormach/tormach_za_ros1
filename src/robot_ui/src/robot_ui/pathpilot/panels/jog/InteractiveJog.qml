@@ -108,6 +108,9 @@ ColumnLayout {
     }
   }
 
+  JogStatusMessage {
+  }
+
   RowLayout {
     HorizontalFiller {
     }

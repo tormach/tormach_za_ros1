@@ -43,6 +43,9 @@ ColumnLayout {
     }
   }
 
+  JogStatusMessage {
+  }
+
   Spacer {
     Layout.fillWidth: true
   }

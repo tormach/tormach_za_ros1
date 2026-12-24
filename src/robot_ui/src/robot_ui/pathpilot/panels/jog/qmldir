@@ -6,3 +6,4 @@ CartesianJog 1.0 CartesianJog.qml
 JointJog 1.0 JointJog.qml
 JogWarningIndicator 1.0 JogWarningIndicator.qml
 MarkerOperations 1.0 MarkerOperations.qml
+JogStatusMessage 1.0 JogStatusMessage.qml
