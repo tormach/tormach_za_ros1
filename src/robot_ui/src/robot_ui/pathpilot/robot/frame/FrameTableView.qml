@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import pathpilot.core
 import pathpilot.controls
 import pathpilot.robot
@@ -18,8 +19,8 @@ PathPilotTableView {
 
   readonly property QtObject _d: QtObject {
     id: d
-    readonly property real valueFieldWidth: 100
-    readonly property real nameFieldWidth: 80
+    readonly property real valueFieldWidth: 90
+    readonly property real nameFieldWidth: 150
     readonly property real modelTypeFieldWidth: 100
 
     function renameFrame(pose, oldName, newName) {
@@ -220,7 +221,9 @@ PathPilotTableView {
           anchors.fill: parent
           font: root.font
           horizontalAlignment: Text.AlignLeft
-          color: error ? Colors.red1 : item.textColor
+          // While not editing, the field scrolls to the end of a long name and
+          // hides its start; show an elided copy that keeps the start instead.
+          color: activeFocus ? (error ? Colors.red1 : item.textColor) : "transparent"
           background: Item {
           }
 
@@ -228,6 +231,28 @@ PathPilotTableView {
             target: textField
             property: "text"
             value: model.display
+          }
+
+          Text {
+            id: nameLabel
+            anchors.fill: parent
+            anchors.leftMargin: textField.leftPadding
+            anchors.rightMargin: textField.rightPadding
+            visible: !textField.activeFocus
+            text: model.display
+            font: root.font
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            color: textField.error ? Colors.red1 : item.textColor
+
+            HoverHandler {
+              id: nameHover
+            }
+
+            ToolTip.toolTip.scale: Sizes.scale
+            ToolTip.delay: 500
+            ToolTip.visible: nameHover.hovered && nameLabel.truncated
+            ToolTip.text: model.display
           }
 
           NameValidator {
