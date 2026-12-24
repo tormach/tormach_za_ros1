@@ -124,11 +124,12 @@ class RosinstallUpdater:
                 status='maintained',
             ),
             redis_store=dict(
+                # includes rob-1060 fix: save/delete only the key and its sub keys
                 source=dict(
                     test_pull_requests=True,
                     type='git',
                     url='https://github.com/tormach/redis_store.git',
-                    version='953b87bc',
+                    version='2936893569a6f34a5d37066fba18ebe74588d3ff',
                 ),
                 status='maintained',
             ),
