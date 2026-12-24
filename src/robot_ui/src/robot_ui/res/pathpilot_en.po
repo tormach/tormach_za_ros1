@@ -218,7 +218,7 @@ msgid "msg_keyboard_jog_text"
 msgstr "Jog the robot with the keyboard on every screen"
 
 msgid "msg_keyboard_jog_tooltip"
-msgstr "When on, the keyboard jogs the robot on every screen until <b>Cycle Start</b> is pressed. Keys typed into a text field (MDI, editors, dialogs) always go to that field.\n\n<b>Joint jog:</b> 1-6 select the joint, 9 jogs it -, 0 jogs it +.\n<b>Cartesian jog:</b> Right/Left X+/X-, Up/Down Y+/Y-, Page Up/Page Down Z+/Z-, Period/Comma A+/A-, Apostrophe/Semicolon B+/B-, ]/[ C+/C-.\n<b>Settings:</b> c toggles Cont/Step, f toggles the User/Tool frame, s cycles the step size.\n\nStep jogs move only while the key is held."
+msgstr "When on, the keyboard jogs the robot on every screen. The setting is kept when the UI restarts. Keys typed into a text field (MDI, editors, dialogs) always go to that field.\n\n<b>Joint jog:</b> 1-6 select the joint, 9 jogs it -, 0 jogs it +.\n<b>Cartesian jog:</b> Right/Left X+/X-, Up/Down Y+/Y-, Page Up/Page Down Z+/Z-, Period/Comma A+/A-, Apostrophe/Semicolon B+/B-, ]/[ C+/C-.\n<b>Settings:</b> c toggles Cont/Step, f toggles the User/Tool frame, s cycles the step size.\n\nStep jogs move only while the key is held."
 
 msgid "msg_exit_text"
 msgstr "Exit"

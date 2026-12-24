@@ -9,8 +9,8 @@ QtObject {
   id: root
   property StateHandler stateHandler
   readonly property bool jogActive: root.interactiveMove.active
-  // Keyboard jog works on every screen while on; off at start-up and after Cycle Start
-  property bool keyboardJogEnabled: false
+  // Keyboard jog works on every screen while on; kept in the user settings
+  readonly property bool keyboardJogEnabled: Config.user.jog.keyboardJog === true
 
   // One message per burst of jog keys pressed while keyboard jog is off
   function reportKeyboardJogOff() {

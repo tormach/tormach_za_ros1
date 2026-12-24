@@ -15,6 +15,7 @@ user_config:
     joint: 1
     ignoreprobe: false
     advanced_marker_ops: false
+    keyboard_jog: false
   recent_paths: []
   optional_stop: false
   mdi_history: []
