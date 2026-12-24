@@ -6,9 +6,9 @@ import pathpilot.handlers
 JogPanelBase {
   id: root
   title: qsTr("Jog")
-  enabled: Handlers.app.jogAllowed
 
   JogPanelControl {
+    jogEnabled: Handlers.app.jogAllowed
     anchors.fill: parent
     anchors.margins: Sizes.doubleSpacing
   }
