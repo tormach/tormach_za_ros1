@@ -286,9 +286,18 @@ IKSolution OpwSolver::solve_closest_ik(
   IKSolution solution = closest_joint_pose(current_solution.opw, goal_pose,
                                            goal_config_constraint);
 
-  if (!solution || is_opw_bioik_mismatch_fatal(solution) ||
-      is_wrist_near_singularity(solution.bioik) ||
-      is_wrist_near_singularity(solution.opw))
+  // A goal at the wrist singularity (J5 ~ 0) has an analytic solution in the
+  // requested configuration; only its split between J4 and J6 (coaxial there)
+  // is arbitrary. It is returned with a warning: the client chooses the split
+  // (movej keeps J4 where it is). The iterative search below does not converge
+  // to such a goal reliably.
+  const bool goal_wrist_singular = solution &&
+                                   !is_opw_bioik_mismatch_fatal(solution) &&
+                                   (is_wrist_near_singularity(solution.bioik) ||
+                                    is_wrist_near_singularity(solution.opw));
+
+  if (!goal_wrist_singular &&
+      (!solution || is_opw_bioik_mismatch_fatal(solution)))
   {
     IKSolution local_solution{};
 
@@ -346,20 +355,20 @@ IKSolution OpwSolver::solve_closest_ik(
         new_seed = current_joints;
         failed_attempts++;
 
-        ROS_ERROR("Failed IK search at iteration: %d Trying again.",
+        ROS_DEBUG("Failed IK search at iteration: %d Trying again.",
                   failed_attempts);
-
-        if (failed_attempts > allowed_failed_attempts)
-        {
-          ROS_ERROR("Could not find valid IK with randomizer.");
-          new_seed = std::nullopt;
-          break;
-        }
       }
+    }
+    // the loop also ends when the attempts are used up: new_seed is then the
+    // current joints, not a solution
+    if (failed_attempts >= allowed_failed_attempts)
+    {
+      ROS_DEBUG("Could not find valid IK with randomizer.");
+      new_seed = std::nullopt;
     }
     if (new_seed)
     {
-      ROS_ERROR("SUCCESS at attempt: %d", failed_attempts);
+      ROS_DEBUG("SUCCESS at attempt: %d", failed_attempts);
       local_solution.is_valid = true;
       local_solution.bioik = *new_seed;
       local_solution.opw = *new_seed;
@@ -448,13 +457,9 @@ IKSolution OpwSolver::solve_closest_ik(
     return solution;
   }
 
-  if (is_wrist_near_singularity(solution.bioik))
+  if (goal_wrist_singular)
   {
-    // this is a fatal error for ending move close to singularity
-    solution.add_error_code(IKSolverError::WRIST_NEAR_SINGULARITY);
-    solution.add_error_code(IKSolverError::GOAL_POSE_FAILURE);
-    solution.warning_codes = warnings;
-    return solution;
+    warnings.push_back(IKSolverWarning::REQUESTED_CONFIG_NEAR_SINGULARITY);
   }
 
   solution.is_valid = true;

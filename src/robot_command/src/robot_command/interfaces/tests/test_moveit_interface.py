@@ -90,99 +90,103 @@ def test_comparing_joints_within_tolerance_limit_returns_true(
     )
 
 
-# ---------------------------------------------------------------- the movej IK solution check
+# ------------------------------------------------------------------- movej to a p[] target
 import math  # noqa: E402
 import os  # noqa: E402
 import types  # noqa: E402
 import xml.etree.ElementTree as ET  # noqa: E402
 
+import numpy as np  # noqa: E402
+
 PyKDL = pytest.importorskip('PyKDL')
+from robot_command.gcode.ik_za6 import FastChain  # noqa: E402
+from robot_command.gcode.kinematics import Chain, pose_error  # noqa: E402
 from robot_command.rpl import Pose as RplPose  # noqa: E402
+from robot_command.tormach_planner import ros_glue  # noqa: E402
 
 kdl = PyKDL
 FIX = os.path.join(os.path.dirname(__file__), 'fixtures', 'za6.urdf')
 Q_HOME = [0.0, math.radians(20), math.radians(40), 0.0, math.radians(30), 0.0]
-Q_TARGET = [math.radians(v) for v in (-32.3, 14.0, 52.1, 0.0, 23.9, 117.7)]
+Q_TARGET = [math.radians(v) for v in (-32.3, 14.0, 52.1, 10.0, 23.9, 117.7)]
 
 
-def _za6_fk():
-    """Forward kinematics of the ZA6 model (the fixture URDF, world -> tool0: the pose
-    joints_to_pose reports and the movej IK server solves for)."""
-    root = ET.parse(FIX).getroot()
-    by_child = {j.find('child').get('link'): j for j in root.findall('joint')}
-    joints, link = [], 'tool0'
-    while link != 'world':
-        joints.append(by_child[link])
-        link = joints[-1].find('parent').get('link')
-    chain = kdl.Chain()
-    for j in reversed(joints):
-        o = j.find('origin')
-        xyz = [float(v) for v in (o.get('xyz', '') or '0 0 0').split()]
-        rpy = [float(v) for v in (o.get('rpy', '') or '0 0 0').split()]
-        f = kdl.Frame(kdl.Rotation.RPY(*rpy), kdl.Vector(*xyz))
-        if j.get('type') == 'fixed':
-            joint = kdl.Joint(j.get('name'), getattr(kdl.Joint, 'None'))
-        else:
-            ax = j.find('axis')
-            axis = kdl.Vector(*[float(v) for v in ax.get('xyz').split()])
-            joint = kdl.Joint(j.get('name'), f.p, f.M * axis, kdl.Joint.RotAxis)
-        chain.addSegment(kdl.Segment(j.find('child').get('link'), joint, f))
-    assert chain.getNrOfJoints() == 6
-    solver = kdl.ChainFkSolverPos_recursive(chain)
-
-    def fk(q):
-        ja = kdl.JntArray(len(q))
-        for i, v in enumerate(q):
-            ja[i] = v
-        out = kdl.Frame()
-        assert solver.JntToCart(ja, out) >= 0
-        return out
-
-    fk.chain = chain  # the solver does not keep the chain alive
-    return fk
+def _urdf(calibrated):
+    """The fixture URDF (world -> tool0: the pose joints_to_pose reports and the movej IK
+    server solves for), calibrated: with synthetic millimetre / milliradian joint origin
+    deviations."""
+    with open(FIX) as f:
+        urdf = f.read()
+    if not calibrated:
+        return urdf
+    root = ET.fromstring(urdf)
+    for i, joint in enumerate(
+        j for j in root.findall('joint') if j.get('name').startswith('joint_')
+    ):
+        origin = joint.find('origin')
+        xyz = [float(x) for x in origin.get('xyz').split()]
+        rpy = [float(x) for x in origin.get('rpy').split()]
+        xyz[i % 3] += 0.0008
+        rpy[(i + 1) % 3] += 0.0015
+        origin.set('xyz', ' '.join(repr(x) for x in xyz))
+        origin.set('rpy', ' '.join(repr(x) for x in rpy))
+    return ET.tostring(root, encoding='unicode')
 
 
-@pytest.fixture(scope='module')
-def fk():
-    return _za6_fk()
+_CHAINS = {}
 
 
-def _moveit(ik_result, fk):
+def _chain(calibrated=False):
+    if calibrated not in _CHAINS:
+        _CHAINS[calibrated] = FastChain(Chain(_urdf(calibrated)))
+    return _CHAINS[calibrated]
+
+
+@pytest.fixture
+def chain(monkeypatch, request):
+    """ros_glue.chain() giving the fixture chain (param: calibrated, default nominal)."""
+    ch = _chain(getattr(request, 'param', False))
+    monkeypatch.setattr(ros_glue, 'chain', lambda: ch)
+    return ch
+
+
+def _pose(chain, q):
+    return RplPose.from_kdl_frame(chain.fk(np.asarray(q, float)))
+
+
+def _moveit(ik_result, chain, current=Q_HOME):
     """The real MoveItInterface, without its ROS connections: the movej IK server (answering
-    ik_result) is stubbed and joints_to_pose computes the FK of the model."""
+    ik_result) is stubbed, joints_to_pose computes the FK of the chain and the robot is at
+    current."""
     m = MoveItInterface.__new__(MoveItInterface)
     m.joint_names = ['joint_%d' % i for i in range(1, 7)]
-    m._calibrated_chain = (
-        False  # a nominal robot (no robot description to read here)
-    )
     m._movej_handler = types.SimpleNamespace(
         call_movej_ik_server=lambda target: ik_result
     )
     m._joints_to_pose = types.SimpleNamespace(
-        get_pose_from_joint_values=lambda joints: RplPose.from_kdl_frame(
-            fk(joints)
+        get_pose_from_joint_values=lambda joints: _pose(
+            chain, joints
         ).to_ros_pose()
     )
+    m._movej_current_joints = lambda: np.array(current, float)
     return m
 
 
-def test_movej_ik_solution_at_the_target_is_accepted(fk):
-    target = RplPose.from_kdl_frame(fk(Q_TARGET))
-    m = _moveit((tuple(Q_TARGET), True), fk)
-    assert m.movej_pose_to_joints(target) == Q_TARGET
+def test_movej_ik_solution_at_the_target_is_accepted(chain):
+    target = _pose(chain, Q_TARGET)
+    got = _moveit((tuple(Q_TARGET), True), chain).movej_pose_to_joints(target)
+    assert np.max(np.abs(np.array(got) - Q_TARGET)) < 1e-9
 
 
-def test_movej_ik_server_returning_the_current_joints_is_rejected(fk):
-    """The server can log 'Failed IK search at iteration ... SUCCESS at attempt: 10' and return
-    the current joints with success: the robot would not move and the program would go on.
-    """
-    target = RplPose.from_kdl_frame(fk(Q_TARGET))
+def test_movej_ik_server_returning_the_current_joints_is_rejected(chain):
+    """The server could return the current joints with success: the robot would not move and
+    the program would go on."""
+    target = _pose(chain, Q_TARGET)
     with pytest.raises(ValueError, match='IK solution'):
-        _moveit((tuple(Q_HOME), True), fk).movej_pose_to_joints(target)
+        _moveit((tuple(Q_HOME), True), chain).movej_pose_to_joints(target)
 
 
-def test_movej_ik_without_success_or_without_joints_is_rejected(fk):
-    target = RplPose.from_kdl_frame(fk(Q_TARGET))
+def test_movej_ik_without_success_or_without_joints_is_rejected(chain):
+    target = _pose(chain, Q_TARGET)
     for result in (
         ([], False),
         (tuple(Q_TARGET), False),
@@ -192,32 +196,79 @@ def test_movej_ik_without_success_or_without_joints_is_rejected(fk):
         (tuple(Q_TARGET + [0.0]), True),
     ):
         with pytest.raises(ValueError, match='IK solution'):
-            _moveit(result, fk).movej_pose_to_joints(target)
+            _moveit(result, chain).movej_pose_to_joints(target)
 
 
-def test_movej_ik_solution_tolerance(fk):
-    """The IK server's analytic model can place its solution about 1 mm from the target as the
-    URDF computes it: accepted within 5 mm and 0.01 rad, rejected beyond."""
-    f = fk(Q_TARGET)
+def test_movej_ik_solution_tolerance(chain):
+    """The solution's FK must be at the target within 0.1 mm and 1e-3 rad."""
+    f = chain.fk(np.array(Q_TARGET))
+    m = _moveit(None, chain)
     for offset, fits in (
-        (kdl.Frame(kdl.Vector(0.001, 0, 0)), True),
-        (kdl.Frame(kdl.Vector(0, 0.006, 0)), False),
-        (kdl.Frame(kdl.Rotation.RotZ(0.005)), True),
-        (kdl.Frame(kdl.Rotation.RotX(0.02)), False),
+        (kdl.Frame(kdl.Vector(0.00005, 0, 0)), True),
+        (kdl.Frame(kdl.Vector(0, 0.0002, 0)), False),
+        (kdl.Frame(kdl.Rotation.RotZ(0.0005)), True),
+        (kdl.Frame(kdl.Rotation.RotX(0.002)), False),
     ):
         target = RplPose.from_kdl_frame(f * offset)
-        m = _moveit((tuple(Q_TARGET), True), fk)
-        if fits:
-            assert m.movej_pose_to_joints(target) == Q_TARGET
-        else:
-            with pytest.raises(ValueError, match='IK solution'):
-                m.movej_pose_to_joints(target)
+        assert m._movej_ik_fits(Q_TARGET, target) == fits
 
 
-def test_pilz_ptp_request_uses_the_checked_solution(fk):
+def test_movej_solution_of_the_analytic_model_is_solved_on_the_robot_description(
+    chain,
+):
+    """The IK server's analytic model leaves out the arm's millimetre offsets: its solution
+    misses the target by about 1 mm. movej goes to the exact solution next to it, in the same
+    configuration."""
+    target = _pose(chain, Q_TARGET)
+    server = [
+        float(x)
+        for x in np.array(Q_TARGET) + np.radians([0.1, 0, 0, 0, 0, 0.1])
+    ]
+    assert (
+        pose_error(chain.fk(np.array(server)), target.to_kdl_frame())[0] > 5e-4
+    )
+    got = _moveit((server, True), chain).movej_pose_to_joints(target)
+    assert pose_error(chain.fk(np.array(got)), target.to_kdl_frame())[0] < 1e-6
+    assert np.max(np.abs(np.array(got) - Q_TARGET)) < 1e-6
+
+
+@pytest.mark.parametrize('chain', [True], indirect=True)
+def test_movej_joints_are_refined_on_a_calibrated_robot(chain):
+    """On a calibrated robot the analytic model's joints miss the target by the calibration;
+    refined, they reach it, in the same configuration."""
+    target = chain.fk(np.array(Q_TARGET))
+    server = [
+        float(x)
+        for x in np.array(Q_TARGET)
+        + np.radians([0.1, -0.15, 0.2, 0.3, -0.2, 0.1])
+    ]
+    assert pose_error(chain.fk(np.array(server)), target)[0] > 1e-4
+    got = _moveit((server, True), chain).movej_pose_to_joints(
+        RplPose.from_kdl_frame(target)
+    )
+    assert pose_error(chain.fk(np.array(got)), target)[0] < 1e-6
+    assert np.max(np.abs(np.array(got) - Q_TARGET)) < 1e-6
+    assert chain.branch_of(got) == chain.branch_of(server)
+
+
+def test_movej_fails_when_refinement_fails(chain, monkeypatch):
+    """No solution on the robot description near the server's: movej fails rather than
+    going to the analytic model's joints."""
+    monkeypatch.setattr(
+        FastChain,
+        'ik',
+        lambda self, *a, **kw: (_ for _ in ()).throw(RuntimeError('x')),
+    )
+    target = _pose(chain, Q_TARGET)
+    server = [float(x) for x in np.array(Q_TARGET) + np.radians([0.1] * 6)]
+    with pytest.raises(ValueError, match='IK solution'):
+        _moveit((server, True), chain).movej_pose_to_joints(target)
+
+
+def test_pilz_ptp_request_uses_the_checked_solution(chain):
     """movej(p[...]) with Pilz: the PTP request's joint goal goes through the check."""
-    target = RplPose.from_kdl_frame(fk(Q_TARGET))
-    m = _moveit((tuple(Q_HOME), True), fk)
+    target = _pose(chain, Q_TARGET)
+    m = _moveit((tuple(Q_HOME), True), chain)
     with pytest.raises(ValueError, match='IK solution'):
         m._create_request(
             target, None, planner_id=m.PTP_MOVE_PLANNER['planner_id']
@@ -273,98 +324,72 @@ def test_generic_planning_failure_codes_have_operator_text(code):
     assert details.error_message == 'Planning failed'
 
 
-# ---------------------------------------------------------- movej on a calibrated robot
-import numpy as np  # noqa: E402
-
-from robot_command.tormach_planner import ros_glue  # noqa: E402
-
-PyKDL = pytest.importorskip('PyKDL')
-from robot_command.gcode.ik_za6 import FastChain  # noqa: E402
-from robot_command.gcode.kinematics import Chain, pose_error  # noqa: E402
-
-FIX = os.path.join(
-    os.path.dirname(__file__),
-    '..',
-    '..',
-    'tests',
-    'gcode',
-    'fixtures',
-    'za6.urdf',
-)
-Q = np.radians([-32.3, 14.0, 52.1, 10.0, 23.9, 117.7])
+# ------------------------------------------------- movej to a p[] target at the wrist singularity
+Q_SINGULAR = [0.3, 0.2, 0.4, 0.0, 0.0, 0.5]  # J5 = 0
 
 
-def _urdf(calibrated):
-    """The fixture URDF, with synthetic millimetre / milliradian joint origin deviations."""
-    with open(FIX) as f:
-        urdf = f.read()
-    if not calibrated:
-        return urdf
-    root = ET.fromstring(urdf)
-    for i, joint in enumerate(
-        j for j in root.findall('joint') if j.get('name').startswith('joint_')
-    ):
-        origin = joint.find('origin')
-        xyz = [float(x) for x in origin.get('xyz').split()]
-        rpy = [float(x) for x in origin.get('rpy').split()]
-        xyz[i % 3] += 0.0008
-        rpy[(i + 1) % 3] += 0.0015
-        origin.set('xyz', ' '.join(repr(x) for x in xyz))
-        origin.set('rpy', ' '.join(repr(x) for x in rpy))
-    return ET.tostring(root, encoding='unicode')
+def _near(q, ref, tol):
+    return np.max(np.abs(np.array(q) - np.array(ref))) < tol
 
 
-@pytest.fixture
-def interface(monkeypatch, request):
-    """A MoveItInterface without ROS, ros_glue.chain() giving the (calibrated) fixture chain."""
-    chain = FastChain(Chain(_urdf(request.param)))
-    monkeypatch.setattr(ros_glue, 'chain', lambda: chain)
-    mi = MoveItInterface.__new__(MoveItInterface)
-    return mi, chain
+def _exact(chain, q, target):
+    err = pose_error(chain.fk(np.array(q)), target.to_kdl_frame())
+    return err[0] < 1e-6 and err[1] < 1e-5
 
 
-@pytest.mark.parametrize('interface', [False], indirect=True)
-def test_movej_joints_are_untouched_on_a_nominal_robot(interface):
-    mi, chain = interface
-    joints = [float(x) for x in Q]
-    assert (
-        mi._movej_refined(RplPose.from_kdl_frame(chain.fk(Q)), joints) is joints
+@pytest.mark.parametrize('chain', [False, True], indirect=True)
+def test_movej_to_the_wrist_singularity_solves_the_wrist_exactly(chain):
+    """The server's analytic model has a spherical wrist: at J5 = 0 it splits J4 and J6
+    arbitrarily (and is ~1 mm off). On the robot J4 and J6 are 1 mm apart and the pose sets J4:
+    movej goes to the exact solution, in the server's arm configuration."""
+    target = _pose(chain, Q_SINGULAR)
+    server = list(np.array(Q_SINGULAR) + np.radians([0.1, 0, 0, 30, 0, -30]))
+    current = [1.0, 0.5, 0.2, 0.7, 0.6, -1.0]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target)
+    assert _near(got[:3], Q_SINGULAR[:3], 0.01)
+    if not chain.approx:
+        # nominal: the pose sets J4 to within the IK tolerance (a few hundredths of a radian)
+        assert _near(got, Q_SINGULAR, 0.05)
+
+
+def test_movej_to_the_home_pose_from_elsewhere(chain):
+    """All joints 0 (the pose after RESET) is at the wrist singularity."""
+    target = _pose(chain, [0.0] * 6)
+    current = [math.radians(v) for v in (30, 20, 30, 40, 30, 50)]
+    server = [0, 0, 0, math.radians(40), 0, -math.radians(40)]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target) and _near(got, [0.0] * 6, 0.05)
+    # already there: no motion
+    got = _moveit(([0.0] * 6, True), chain, [0.0] * 6).movej_pose_to_joints(
+        target
     )
-    assert mi._calibrated_chain is False
+    assert _near(got, [0.0] * 6, 1e-6)
 
 
-@pytest.mark.parametrize('interface', [True], indirect=True)
-def test_movej_joints_are_refined_on_a_calibrated_robot(interface):
-    """The IK server solves on the nominal kinematics: its joints miss the target on the
-    calibrated chain by the calibration; refined, they reach it, in the same configuration.
-    """
-    mi, chain = interface
-    target = chain.fk(Q)
-    server_joints = [
-        float(x) for x in Q + np.radians([0.1, -0.15, 0.2, 0.3, -0.2, 0.1])
-    ]
-    assert pose_error(chain.fk(server_joints), target)[0] > 1e-4
-    got = mi._movej_refined(RplPose.from_kdl_frame(target), server_joints)
-    assert pose_error(chain.fk(got), target)[0] < 1e-6
-    assert np.max(np.abs(np.array(got) - Q)) < 1e-6
-    assert chain.branch_of(got) == chain.branch_of(server_joints)
-    assert mi._calibrated_chain is chain
+def test_movej_at_the_wrist_singularity_keeps_the_j6_revolution(chain):
+    target = _pose(chain, Q_SINGULAR)
+    server = list(Q_SINGULAR[:5]) + [Q_SINGULAR[5] - 2 * math.pi]
+    current = [0.3, 0.2, 0.4, 0.2, 0.3, -5.0]
+    got = _moveit((server, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target)
+    assert _near(got, Q_SINGULAR[:5] + [Q_SINGULAR[5] - 2 * math.pi], 0.05)
 
 
-@pytest.mark.parametrize('interface', [True], indirect=True)
-def test_movej_keeps_the_nominal_joints_when_refinement_fails(
-    interface, monkeypatch
-):
-    mi, chain = interface
-    warnings = []
-    monkeypatch.setattr(ros_glue.rospy, 'logwarn', warnings.append)
-    monkeypatch.setattr(
-        FastChain,
-        'ik',
-        lambda self, *a, **kw: (_ for _ in ()).throw(RuntimeError('x')),
-    )
-    joints = [float(x) for x in Q]
-    assert (
-        mi._movej_refined(RplPose.from_kdl_frame(chain.fk(Q)), joints) is joints
-    )
-    assert len(warnings) == 1 and 'nominal solution' in warnings[0]
+def test_movej_near_the_wrist_singularity(chain):
+    q = [0.3, 0.2, 0.4, 0.1, 0.05, 0.5]
+    target = _pose(chain, q)
+    current = [0.3, 0.2, 0.4, 0.9, 0.3, 0.0]
+    got = _moveit((q, True), chain, current).movej_pose_to_joints(target)
+    assert _exact(chain, got, target) and _near(got, q, 1e-6)
+
+
+def test_movej_error_says_why_there_is_no_solution(chain):
+    m = _moveit(([], False), chain)
+    with pytest.raises(ValueError, match=r'wrist singularity.*j\[\]'):
+        m.movej_pose_to_joints(_pose(chain, Q_SINGULAR))
+    far = RplPose.from_kdl_frame(kdl.Frame(kdl.Vector(3.0, 0, 0.5)))
+    with pytest.raises(ValueError, match=r'out of reach.*j\[\]'):
+        m.movej_pose_to_joints(far)
+    with pytest.raises(ValueError, match=r'target\. Move the pose'):
+        m.movej_pose_to_joints(_pose(chain, Q_TARGET))

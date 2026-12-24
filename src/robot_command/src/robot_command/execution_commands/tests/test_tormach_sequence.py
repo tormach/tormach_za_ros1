@@ -323,9 +323,9 @@ def _real_moveit(ik_result):
 
     m = MoveItInterface.__new__(MoveItInterface)
     m.joint_names = FakeMoveIt.joint_names
-    m._calibrated_chain = (
-        False  # a nominal robot (no robot description to read here)
-    )
+    # no robot description or joints_to_pose here: the server's joints are taken as they are
+    m._movej_refined = lambda target, joints: joints
+    m._movej_ik_fits = lambda joints, target: True
     m.ik_calls = []
 
     def call_movej_ik_server(target):
