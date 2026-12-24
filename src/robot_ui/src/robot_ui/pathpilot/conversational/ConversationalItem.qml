@@ -6,6 +6,8 @@ Item {
   id: root
   property bool focused: false
   property Item popupSpace: null
+  // marks the root of a conversational form, see ConversationalButtons.inputValid
+  readonly property bool conversationalForm: true
 
   signal forceFocus
   signal releaseFocus
