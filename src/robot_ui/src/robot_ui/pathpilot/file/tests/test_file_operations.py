@@ -88,6 +88,67 @@ def test_renaming_directory_that_does_not_exist_fails(directory):
     assert result is False
 
 
+def test_renaming_program_without_extension_keeps_py(directory):
+    operations = FileOperations(path=str(directory))
+    operations.files = ['file1.py']
+
+    result = operations.rename('renamed')
+
+    files = os.listdir(str(directory))
+    assert 'renamed.py' in files
+    assert 'renamed' not in files
+    assert result is True
+
+
+def test_renaming_program_with_extension_keeps_name(directory):
+    operations = FileOperations(path=str(directory))
+    operations.files = ['file1.py']
+
+    result = operations.rename('renamed.py')
+
+    assert 'renamed.py' in os.listdir(str(directory))
+    assert result is True
+
+
+def test_renaming_non_program_file_does_not_add_py(directory):
+    operations = FileOperations(path=os.path.join(str(directory), 'subdir'))
+    operations.files = ['file3.tmp']
+
+    result = operations.rename('notes')
+
+    assert 'notes' in os.listdir(os.path.join(str(directory), 'subdir'))
+    assert result is True
+
+
+def test_renaming_directory_named_like_program_does_not_add_py(directory):
+    directory.mkdir('folder.py')
+    operations = FileOperations(path=str(directory))
+    operations.files = ['folder.py']
+
+    assert operations.renameTarget('folder') == 'folder'
+
+
+def test_renaming_onto_existing_file_fails_and_keeps_both(directory):
+    operations = FileOperations(path=str(directory))
+    operations.files = ['file1.py']
+
+    result = operations.rename('file2')
+
+    assert result is False
+    assert directory.join('file1.py').read() == 'coffee'
+    assert directory.join('file2.py').read() == 'tea'
+
+
+def test_renaming_to_same_name_works(directory):
+    operations = FileOperations(path=str(directory))
+    operations.files = ['file1.py']
+
+    result = operations.rename('file1')
+
+    assert result is True
+    assert 'file1.py' in os.listdir(str(directory))
+
+
 def test_copying_files_and_directories_works(directory, directory2):
     operations = FileOperations(path=str(directory))
     operations.files = ['file1.py', 'subdir']
