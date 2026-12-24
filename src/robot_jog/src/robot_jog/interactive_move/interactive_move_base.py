@@ -17,3 +17,4 @@ class InteractiveMoveBase:
     PLANNING_FRAME_TOPIC = 'user_frames/active_frame'
     TOOL_FRAME_TOPIC = 'tool_frames/active_frame'
     JOGRATE_PARAM = 'user_config/jograte'
+    MAXVEL_SCALE_PARAM = 'user_config/maximum_velocity_scale'
