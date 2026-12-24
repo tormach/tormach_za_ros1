@@ -2,7 +2,7 @@ from typing import Optional
 
 import rospy
 
-from ..rpl import Command, Pose
+from ..rpl import Command, Pose, FrameNotFoundError
 from ..interfaces import (
     UserFrameInterfaceSingleton,
     GlobalWaypointInterfaceSingleton,
@@ -97,6 +97,7 @@ class ListFrameCommand(Command):
 class GetFrameCommand(Command):
     name = 'get_frame'
     FRAME_INTERFACE = UserFrameInterfaceSingleton
+    FRAME_KIND = 'user'
 
     def __init__(self, name):
         super().__init__()
@@ -106,8 +107,7 @@ class GetFrameCommand(Command):
             raise TypeError('Frame name must be specified as first argument.')
 
         if name not in self._frame.frames.keys():
-            print(self._frame.frames.keys())
-            raise TypeError(f"Frame with name {name} does not exist.")
+            raise FrameNotFoundError(name, self.FRAME_KIND)
 
         self.frame_name = name
 
@@ -129,6 +129,7 @@ class GetFrameCommand(Command):
 class ChangeFrameCommand(Command):
     name = 'change_frame'
     FRAME_INTERFACE = UserFrameInterfaceSingleton
+    FRAME_KIND = 'user'
 
     def __init__(self, name):
         super().__init__()
@@ -139,7 +140,7 @@ class ChangeFrameCommand(Command):
         if not name:
             name = None
         elif name not in self._frames.frames.keys():
-            raise TypeError(f"Frame with name {name} does not exist.")
+            raise FrameNotFoundError(name, self.FRAME_KIND)
 
         self.tool_name = name
 

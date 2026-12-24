@@ -14,7 +14,7 @@ class GetUserFrame(GetFrameCommand):
 
         :param name: Name of the user frame.
         :return: Pose of the user frame.
-        :raises TypeError: if no user frame with the name is found
+        :raises FrameNotFoundError: if no user frame with the name is found
 
         **Examples**
 

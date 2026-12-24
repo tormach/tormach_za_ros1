@@ -12,6 +12,13 @@ PathPilotPopup {
   signal continueClicked
   signal abortClicked
 
+  // set to show these messages instead of the program warnings
+  property var messages: null
+  property string heading: qsTr("Program  warnings")
+  property string description: qsTr("The program contains errors. It is recommended to fix these issues before continuing.")
+  property string continueText: qsTr("Continue")
+  property string abortText: qsTr("Abort")
+
   property int _width: 800
   spacing: Sizes.singleSpacing
 
@@ -22,6 +29,10 @@ PathPilotPopup {
   }
 
   onOpened: {
+    if (root.messages) {
+      d.messages = root.messages;
+      return;
+    }
     var messages = [];
     for (var key in d.warnings) {
       var values = d.warnings[key];
@@ -40,7 +51,7 @@ PathPilotPopup {
       }
 
       PathPilotLabel {
-        text: qsTr("Program  warnings")
+        text: root.heading
       }
     }
 
@@ -51,7 +62,7 @@ PathPilotPopup {
       font.bold: true
       horizontalAlignment: Text.AlignLeft
       wrapMode: Text.Wrap
-      text: qsTr("The program contains errors. It is recommended to fix these issues before continuing.")
+      text: root.description
     }
 
     Rectangle {
@@ -83,7 +94,7 @@ PathPilotPopup {
       PathPilotButton {
         id: abortButton
         implicitWidth: 120
-        text: qsTr("Abort")
+        text: root.abortText
         onClicked: {
           root.close();
           root.abortClicked();
@@ -93,7 +104,7 @@ PathPilotPopup {
       PathPilotButton {
         id: okButton
         implicitWidth: 120
-        text: qsTr("Continue")
+        text: root.continueText
         onClicked: {
           root.close();
           root.continueClicked();

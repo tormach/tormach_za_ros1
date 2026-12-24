@@ -7,6 +7,7 @@ from ..interfaces import (
 class GetToolFrame(GetFrameCommand):
     name = 'get_tool_frame'
     FRAME_INTERFACE = ToolFrameInterfaceSingleton
+    FRAME_KIND = 'tool'
 
     def __init__(self, name: str):
         """
@@ -14,7 +15,7 @@ class GetToolFrame(GetFrameCommand):
 
         :param name: Name of the tool frame.
         :return: Pose of the user frame or None if it does not exist.
-        :raises TypeError: if no tool frame with the name is found
+        :raises FrameNotFoundError: if no tool frame with the name is found
 
         **Examples**
 

@@ -21,6 +21,7 @@ def program():
         get_user_frame,
         change_user_frame,
         user_frame,
+        FrameNotFoundError,
     )
 
     set_units("mm", "deg")
@@ -46,7 +47,9 @@ def program():
         # test_clearing_user_frame_works
         pause()
         set_user_frame("_test_tcL7V", None)
-        with pytest.raises(TypeError, message="Could not delete user frame."):
+        with pytest.raises(
+            FrameNotFoundError, message="Could not delete user frame."
+        ):
             _ = get_user_frame("_test_tcL7V")
 
         # test_applying_temporary_user_frame_works

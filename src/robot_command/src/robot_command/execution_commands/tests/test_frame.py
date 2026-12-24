@@ -52,3 +52,57 @@ def test_frame_command_fails_with_invalid_message_arguments(
 ):
     with pytest.raises(TypeError):
         UserFrame(test_input[0], test_input[1], test_input[2])
+
+
+@pytest.fixture
+def frame_ifs(mocker):
+    frame_interface.UserFrameInterfaceSingleton._instance = None
+    frame_interface.ToolFrameInterfaceSingleton._instance = None
+    mocker.patch.object(frame_interface, 'UserFrameInterface')
+    mocker.patch.object(frame_interface, 'ToolFrameInterface')
+    user = frame_interface.UserFrameInterface()
+    tool = frame_interface.ToolFrameInterface()
+    user.frames = {'table': {'pose': [0, 0, 0, 0, 0, 0]}}
+    tool.frames = {'gripper': {'pose': [0, 0, 0, 0, 0, 0]}}
+    return user, tool
+
+
+@pytest.mark.parametrize(
+    'command, kind',
+    [
+        ('ChangeUserFrame', 'User frame'),
+        ('GetUserFrame', 'User frame'),
+        ('ChangeToolFrame', 'Tool frame'),
+        ('GetToolFrame', 'Tool frame'),
+    ],
+)
+def test_missing_frame_raises_frame_not_found_error(frame_ifs, command, kind):
+    from robot_command import execution_commands
+    from robot_command.rpl import FrameNotFoundError, RobotProgramError
+
+    with pytest.raises(FrameNotFoundError) as e:
+        getattr(execution_commands, command)('no_such_frame')
+
+    assert isinstance(e.value, RobotProgramError)
+    assert not isinstance(e.value, TypeError)
+    assert e.value.frame_name == 'no_such_frame'
+    assert str(e.value) == (
+        f"{kind} 'no_such_frame' does not exist. Create it in the Frames tab "
+        f"or correct the name in the program."
+    )
+
+
+@pytest.mark.parametrize(
+    'command, name',
+    [
+        ('ChangeUserFrame', 'table'),
+        ('ChangeUserFrame', None),
+        ('ChangeUserFrame', ''),
+        ('ChangeToolFrame', 'gripper'),
+        ('ChangeToolFrame', None),
+    ],
+)
+def test_existing_or_no_frame_is_accepted(frame_ifs, command, name):
+    from robot_command import execution_commands
+
+    getattr(execution_commands, command)(name)
