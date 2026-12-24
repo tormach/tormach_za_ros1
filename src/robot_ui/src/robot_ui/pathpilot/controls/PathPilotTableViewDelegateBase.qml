@@ -7,7 +7,9 @@ Rectangle {
   // FIXME: fix implicitely exposed row property
   property Item table: null
   readonly property bool selected: table.selectedRows.includes(row)
-  color: root.selected ? Colors.green2 : ((row % 2 == 0) ? Colors.white1 : Colors.gray6)
+  // marks a row that stands for the current item, e.g. the active frame
+  property bool highlighted: false
+  color: root.selected ? Colors.green2 : (root.highlighted ? Colors.blue1 : ((row % 2 == 0) ? Colors.white1 : Colors.gray6))
   property color textColor: (model && model.modified) ? Colors.green3 : (root.selected ? table.selectedTextColor : table.textColor)
   default property alias contentData: content.data
   property alias selectionEnabled: mouseArea.enabled
