@@ -476,6 +476,11 @@
             "longtext_id": "msg_clear_messages_tooltip",
             "long_width": 300
         },
+        "msg_copy_messages": {
+            "shorttext_id": "msg_copy_messages_text",
+            "longtext_id": "msg_copy_messages_tooltip",
+            "long_width": 300
+        },
         "msg_log_data": {
             "shorttext_id": "msg_log_data_text",
             "longtext_id": "msg_log_data_tooltip",
