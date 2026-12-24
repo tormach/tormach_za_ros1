@@ -76,15 +76,16 @@ ColumnLayout {
     onActivated: saveAsButton.clicked()
   }
 
+  // only while shown: other tabs (e.g. Frames) have their own undo
   Shortcut {
     sequences: [StandardKey.Undo]
-    enabled: undoButton.enabled
+    enabled: undoButton.enabled && root.visible
     onActivated: undoButton.clicked()
   }
 
   Shortcut {
     sequences: [StandardKey.Redo]
-    enabled: redoButton.enabled
+    enabled: redoButton.enabled && root.visible
     onActivated: redoButton.clicked()
   }
 

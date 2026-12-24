@@ -5,7 +5,7 @@ import rospy
 from robot_frame_msgs.srv import UpdateFrameResponse
 from std_msgs.msg import String
 
-from robot_frame import FrameError
+from robot_frame import FrameConflictError, FrameError
 
 from unittest.mock import MagicMock
 
@@ -461,3 +461,173 @@ def test_change_frame_waits_for_the_requested_name(client, monkeypatch):
     client._change_frame_srv.side_effect = other_update
 
     assert client.change_frame('fixtureA') is False
+
+
+def test_restore_frames_writes_pose_and_data_exactly(renaming_client):
+    client = renaming_client
+    stored(client)['fixture1']['data']['model_type'] = "probe"
+    client._update_frames()
+
+    client.restore_frames(
+        {
+            'fixture1': {
+                'pose': [9.0, 2.0, 3.0, 0.1, 0.2, 0.3],
+                'data': {'description': "vise"},
+            }
+        }
+    )
+
+    assert stored(client)['fixture1'] == {
+        'pose': [9.0, 2.0, 3.0, 0.1, 0.2, 0.3],
+        'data': {'description': "vise"},
+    }
+    client._config.delete_param.assert_not_called()
+    client._change_frame_srv.assert_not_called()
+
+
+def test_restore_frames_skips_unchanged_frames(renaming_client):
+    client = renaming_client
+
+    client.restore_frames({'other': {'pose': [0.0] * 6, 'data': {}}})
+
+    client._config.set_param.assert_not_called()
+
+
+def test_restore_frames_removes_frames_that_did_not_exist(renaming_client):
+    client = renaming_client
+
+    client.restore_frames({'other': None, 'never_stored': None})
+
+    client._config.delete_param.assert_called_once_with('test_frames/other')
+    client._change_frame_srv.assert_not_called()
+
+
+def test_restore_frames_deactivates_a_removed_active_frame(renaming_client):
+    client = renaming_client
+    client._active_frame = 'other'
+
+    client.restore_frames({'other': None})
+
+    names = [c.args[0].name for c in client._change_frame_srv.call_args_list]
+    assert names == ['']
+
+
+def test_restore_frames_undoes_a_rename_of_the_active_frame(renaming_client):
+    client = renaming_client
+    stored(client)['fixtureA'] = stored(client).pop('fixture1')
+    client._update_frames()
+    client._active_frame = 'fixtureA'
+    events = []
+    client.frames_changed.append(
+        lambda: events.append(('frames', sorted(client.frames)))
+    )
+    change = client._change_frame_srv.side_effect
+
+    def record_and_change(req):
+        events.append(('active', req.name))
+        change(req)
+
+    client._change_frame_srv.side_effect = record_and_change
+
+    client.restore_frames(
+        {'fixture1': copy.deepcopy(FIXTURE1), 'fixtureA': None},
+        active_frame='fixture1',
+    )
+
+    assert events == [
+        ('frames', ['fixture1', 'fixtureA', 'other']),
+        ('active', 'fixture1'),
+    ]
+    client._config.delete_param.assert_called_once_with('test_frames/fixtureA')
+    assert client.active_frame == 'fixture1'
+    assert sorted(stored(client)) == ['fixture1', 'other']
+
+
+def test_restore_frames_refuses_a_frame_replaced_since(renaming_client):
+    """Rename fixture1 to fixtureA, another client replaces fixtureA, then undo: the
+    replacement is kept and fixture1 is not brought back."""
+    client = renaming_client
+    client._active_frame = 'fixture1'
+    client.rename_frame('fixture1', 'fixtureA')
+    after = {'fixture1': None, 'fixtureA': copy.deepcopy(FIXTURE1)}
+    replacement = {'pose': [7.0] * 6, 'data': {}}
+    client._store.set_param('test_frames/fixtureA', replacement)
+    client._config.reset_mock()
+    client._change_frame_srv.reset_mock()
+
+    with pytest.raises(FrameConflictError):
+        client.restore_frames(
+            {'fixture1': copy.deepcopy(FIXTURE1), 'fixtureA': None},
+            active_frame='fixture1',
+            expected=after,
+        )
+
+    assert stored(client)['fixtureA'] == replacement
+    assert 'fixture1' not in stored(client)
+    client._config.set_param.assert_not_called()
+    client._config.delete_param.assert_not_called()
+    client._change_frame_srv.assert_not_called()
+
+
+def test_restore_frames_refuses_a_frame_created_since(renaming_client):
+    """Undo of a removal: a frame of the same name was created elsewhere since."""
+    client = renaming_client
+    created = {'pose': [7.0] * 6, 'data': {}}
+    client._store.set_param('test_frames/fixture2', created)
+
+    with pytest.raises(FrameConflictError):
+        client.restore_frames(
+            {'fixture2': copy.deepcopy(FIXTURE1)},
+            expected={'fixture2': None},
+        )
+
+    assert stored(client)['fixture2'] == created
+
+
+def test_restore_frames_expected_state_restores(renaming_client):
+    client = renaming_client
+    edited = {'pose': [9.0] * 6, 'data': {'description': "vise"}}
+    client._store.set_param('test_frames/fixture1', edited)
+
+    client.restore_frames(
+        {'fixture1': copy.deepcopy(FIXTURE1)}, expected={'fixture1': edited}
+    )
+
+    assert stored(client)['fixture1'] == FIXTURE1
+
+
+def test_restore_frames_reports_a_refused_write(renaming_client):
+    client = renaming_client
+    edited = {'pose': [9.0] * 6, 'data': {}}
+    client._store.set_param('test_frames/fixture1', edited)
+    client._config.set_param.side_effect = lambda key, item: False
+
+    with pytest.raises(FrameError):
+        client.restore_frames(
+            {'fixture1': copy.deepcopy(FIXTURE1)},
+            expected={'fixture1': edited},
+        )
+
+    assert stored(client)['fixture1'] == edited
+
+
+def test_restore_frames_can_be_retried_after_a_partial_failure(
+    renaming_client,
+):
+    """Undo of a rename restores fixture1 but cannot remove fixtureA; a second attempt
+    accepts the frames already restored."""
+    client = renaming_client
+    client.rename_frame('fixture1', 'fixtureA')
+    after = {'fixture1': None, 'fixtureA': copy.deepcopy(FIXTURE1)}
+    before = {'fixture1': copy.deepcopy(FIXTURE1), 'fixtureA': None}
+    store = client._store
+    client._config.delete_param.side_effect = lambda key: False
+
+    with pytest.raises(FrameError):
+        client.restore_frames(before, expected=after)
+    assert sorted(stored(client)) == ['fixture1', 'fixtureA', 'other']
+
+    client._config.delete_param.side_effect = store.delete_param
+    client.restore_frames(before, expected=after)
+
+    assert sorted(stored(client)) == ['fixture1', 'other']

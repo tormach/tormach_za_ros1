@@ -13,6 +13,8 @@ PathPilotTableView {
   property bool modelTypeVisible: false
 
   signal updateFrameModelTypeRequested(string name, var pose, string modelType)
+  // Undo key pressed in a cell that has no typing of its own to undo
+  signal undoRequested
   model: sortFilterModel
   font.pixelSize: Fonts.frameTableView.size1
   fillColumn: 1
@@ -39,6 +41,16 @@ PathPilotTableView {
 
     function updateFrameModelType(name, pose, modelType) {
       root.updateFrameModelTypeRequested(name, pose, modelType);
+    }
+
+    // A focused text field takes the undo key for its own typing. Once a value is
+    // committed the field has nothing left to undo: pass the key on to the frames undo.
+    function forwardUndo(field, event) {
+      if (event.matches(StandardKey.Undo) && !field.canUndo) {
+        event.accepted = true;
+        field.focus = false;
+        root.undoRequested();
+      }
     }
   }
 
@@ -118,6 +130,9 @@ PathPilotTableView {
             event.accepted = true;
             root.focusPreviousCell(row, column);
           }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(droField, event);
+          }
         }
       }
     }
@@ -162,6 +177,9 @@ PathPilotTableView {
             event.accepted = true;
             root.focusPreviousCell(row, column);
           }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(droField, event);
+          }
         }
       }
     }
@@ -203,6 +221,9 @@ PathPilotTableView {
           Keys.onBacktabPressed: function (event) {
             event.accepted = true;
             root.focusPreviousCell(row, column);
+          }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(textField, event);
           }
         }
       }
@@ -299,6 +320,9 @@ PathPilotTableView {
           Keys.onBacktabPressed: function (event) {
             event.accepted = true;
             root.focusPreviousCell(row, column);
+          }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(textField, event);
           }
         }
       }

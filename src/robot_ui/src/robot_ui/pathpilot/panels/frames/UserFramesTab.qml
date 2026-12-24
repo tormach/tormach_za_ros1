@@ -19,7 +19,11 @@ FramesTabBase {
       var names = [];
       for (var i = 0; i < tableView.selection.selectedIndexes.length; ++i) {
         var index = tableView.selection.selectedIndexes[i];
-        names.push(tableView.model.data(index, FrameTableModel.NameRole));
+        var name = tableView.model.data(index, FrameTableModel.NameRole);
+        if (names.indexOf(name) < 0) {
+          // the selection holds one index per column of a row
+          names.push(name);
+        }
       }
       return names;
     }
@@ -27,9 +31,7 @@ FramesTabBase {
     function removeFrames() {
       var names = d.getSelectedFrameNames();
       tableView.clearSelection();
-      for (var i = 0; i < names.length; ++i) {
-        d.frames.deleteFrame(names[i]);
-      }
+      d.frames.deleteFrames(names);
     }
 
     function removeAllFrames() {
@@ -61,8 +63,14 @@ FramesTabBase {
 
   RemoveFramePopup {
     id: removeFramePopup
-    count: tableView.selectedRows.length
+    frameKind: "user"
     onAccepted: d.removeFrames()
+  }
+
+  Shortcut {
+    sequences: [StandardKey.Undo]
+    enabled: root.visible && d.frames.undoPossible
+    onActivated: d.frames.undo()
   }
 
   RowLayout {
@@ -74,6 +82,7 @@ FramesTabBase {
       Layout.fillHeight: true
       Layout.fillWidth: true
       frames: d.frames
+      onUndoRequested: d.frames.undo()
     }
 
     ColumnLayout {
@@ -98,11 +107,21 @@ FramesTabBase {
         Layout.fillWidth: true
         text: tableView.selectedRows.length > 1 ? qsTr("Remove Frames") : qsTr("Remove Frame")
         enabled: tableView.selectedRows.length > 0
-        onClicked: removeFramePopup.open()
+        onClicked: {
+          removeFramePopup.names = d.getSelectedFrameNames();
+          removeFramePopup.open();
+        }
         PathPilotToolTip {
           itemId: "msg_remove_frame"
           sidePosition: PathPilotToolTip.Side.Left
         }
+      }
+
+      PathPilotButton {
+        Layout.fillWidth: true
+        text: qsTr("Undo")
+        enabled: d.frames.undoPossible
+        onClicked: d.frames.undo()
       }
 
       VerticalFiller {

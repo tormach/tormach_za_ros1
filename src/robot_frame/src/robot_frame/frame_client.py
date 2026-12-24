@@ -11,6 +11,10 @@ class FrameError(RuntimeError):
     """A frame change was refused or could not be confirmed."""
 
 
+class FrameConflictError(FrameError):
+    """A frame was changed elsewhere since the state a change was based on."""
+
+
 class FrameClient:
     DEFAULT_SERVICE_TIMEOUT_S = 10.0
     UPDATE_TIMEOUT_S = 10.0
@@ -206,6 +210,59 @@ class FrameClient:
                 self._config.delete_param(f'{self._namespace}/{new_name}')
         except Exception as e:
             rospy.logerr(f'Could not undo the rename of {old_name}: {e}')
+
+    def restore_frames(self, items, active_frame=None, expected=None):
+        """Put stored frames back to an earlier state, e.g. to undo an edit.
+
+        items maps frame names to their earlier {'pose': ..., 'data': ...} entry, or to None
+        for a frame that did not exist; pose and data are written exactly as given. Frames
+        not named in items are left alone. When active_frame is not None it is made the
+        active frame ('' for none).
+
+        expected, when given, maps the same names to the entries (or None) the frames must
+        have now, e.g. right after the edit being undone. If a frame is neither as expected
+        nor already restored, it was changed elsewhere since: nothing is written and
+        FrameConflictError is raised. FrameError is raised when a write, delete or
+        activation fails."""
+        frames = self._stored_frames()
+        if expected is not None:
+            changed = sorted(
+                name
+                for name, item in items.items()
+                if frames.get(name) not in (expected.get(name), item)
+            )
+            if changed:
+                raise FrameConflictError(
+                    f'Frame {", ".join(changed)} was changed since; not restored.'
+                )
+        try:
+            for name, item in items.items():
+                if item is None or item == frames.get(name):
+                    continue
+                if not self._config.set_param(
+                    f'{self._namespace}/{name}',
+                    {
+                        'pose': list(item['pose']),
+                        'data': dict(item.get('data', {})),
+                    },
+                ):
+                    raise FrameError(f'Could not restore frame {name}.')
+            if (
+                active_frame is not None
+                and active_frame != self._current_active_frame()
+                and not self._activate_written_frame(active_frame)
+            ):
+                raise FrameError(f'Could not make {active_frame} active.')
+            for name, item in items.items():
+                if item is None and name in frames:
+                    if not self._config.delete_param(
+                        f'{self._namespace}/{name}'
+                    ):
+                        raise FrameError(f'Could not remove frame {name}.')
+                    if name == self._current_active_frame():
+                        self.change_frame('')
+        finally:
+            self._refresh_after_write()
 
     def update_frame(self, name, temporary=False):
         self._update_frame_srv(

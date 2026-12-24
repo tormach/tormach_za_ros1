@@ -17,7 +17,16 @@ PathPilotTableView {
   readonly property string currentUuid: d.uuidData ? d.uuidData : ""
   property string linearUnit: "m"
   property string angularUnit: "rad"
+  // allow typing X..C / J1..J6 values into the cells
+  property bool editable: false
+  // [min, max] per joint in rad, used to validate joint waypoint values
+  property var jointLimits: []
   model: sortFilterModel
+
+  // a cell value was typed in: target is the waypoint's new target in waypoint units
+  signal targetEdited(string uuid, string name, var target, bool pose, string frame, var armConfig, var revCount)
+  // Undo key pressed in a cell that has no typing of its own to undo
+  signal undoRequested
   font.pixelSize: Fonts.waypointTableView.size1
 
   readonly property QtObject _d: QtObject {
@@ -29,6 +38,37 @@ PathPilotTableView {
     readonly property real warningFieldWidth: 20
 
     readonly property bool selectedIsPose: root.currentRow == -1 || root.model.data(root.model.index(root.currentRow, 0), WaypointTableModel.TargetTypeRole) == WaypointTableModel.Pose
+
+    function editTarget(model, value) {
+      var target = model.target.slice();
+      target[model.axis] = value;
+      root.targetEdited(model.uuid, model.name, target, model.targetType == WaypointTableModel.Pose, model.frame, model.config, model.rev);
+    }
+
+    function jointLimit(model, index) {
+      var limits = root.jointLimits[model.axis];
+      if (model.targetType == WaypointTableModel.Pose || !limits) {
+        return index == 0 ? -Number.MAX_VALUE : Number.MAX_VALUE;
+      }
+      return Units.fromRos(limits[index], Config.user.angularUnit);
+    }
+
+    // A focused text field takes the undo key for its own typing. Once a value is
+    // committed the field has nothing left to undo: pass the key on to the program undo.
+    function forwardUndo(field, event) {
+      if (event.matches(StandardKey.Undo) && !field.canUndo) {
+        event.accepted = true;
+        field.focus = false;
+        root.undoRequested();
+      }
+    }
+
+    function nextCell(field, event, row, column) {
+      event.accepted = true;
+      if (!field.error) {
+        root.focusCell(row, column + 1);
+      }
+    }
   }
 
   function selectWaypointByName(name) {
@@ -83,13 +123,18 @@ PathPilotTableView {
         id: item
         table: root
 
+        onClicked: {
+          if (root.editable)
+            cell.forceActiveFocus();
+        }
+
         PathPilotDroField {
           id: cell
           anchors.fill: parent
-          readOnly: true
+          readOnly: !root.editable
           decimals: Config.data.dro.decimals[Config.user.linearUnit]
           font.pixelSize: Fonts.waypointTableView.size1
-          color: model.modified ? Colors.green3 : item.textColor
+          color: error ? Colors.red1 : (model.modified ? Colors.green3 : item.textColor)
           background: Item {
           }
 
@@ -97,6 +142,26 @@ PathPilotTableView {
             target: cell
             property: "value"
             value: Units.fromTo(model.number, root.linearUnit, Config.user.linearUnit)
+          }
+
+          onValueUpdated: function (value) {
+            d.editTarget(model, Units.fromTo(value, Config.user.linearUnit, root.linearUnit));
+          }
+          Keys.onReturnPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onEnterPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onTabPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onBacktabPressed: function (event) {
+            event.accepted = true;
+            root.focusPreviousCell(row, column);
+          }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(cell, event);
           }
         }
       }
@@ -108,13 +173,20 @@ PathPilotTableView {
         id: item
         table: root
 
+        onClicked: {
+          if (root.editable)
+            cell.forceActiveFocus();
+        }
+
         PathPilotDroField {
           id: cell
           anchors.fill: parent
-          readOnly: true
+          readOnly: !root.editable
           decimals: Config.data.dro.decimals[Config.user.angularUnit]
+          from: d.jointLimit(model, 0)
+          to: d.jointLimit(model, 1)
           font.pixelSize: Fonts.waypointTableView.size1
-          color: model.modified ? Colors.green3 : item.textColor
+          color: error ? Colors.red1 : (model.modified ? Colors.green3 : item.textColor)
           background: Item {
           }
 
@@ -122,6 +194,26 @@ PathPilotTableView {
             target: cell
             property: "value"
             value: Units.fromTo(model.number, root.angularUnit, Config.user.angularUnit)
+          }
+
+          onValueUpdated: function (value) {
+            d.editTarget(model, Units.fromTo(value, Config.user.angularUnit, root.angularUnit));
+          }
+          Keys.onReturnPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onEnterPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onTabPressed: function (event) {
+            d.nextCell(cell, event, row, column);
+          }
+          Keys.onBacktabPressed: function (event) {
+            event.accepted = true;
+            root.focusPreviousCell(row, column);
+          }
+          Keys.onPressed: function (event) {
+            d.forwardUndo(cell, event);
           }
         }
       }
