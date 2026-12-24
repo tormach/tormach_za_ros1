@@ -58,6 +58,9 @@ from std_srvs.srv import Trigger, TriggerResponse
 from tf2_geometry_msgs import transform_to_kdl
 from visualization_msgs.msg import Marker, MarkerArray
 
+# Program position filename while an MDI command runs (see ProgramLoader)
+MDI_FILENAME = '_mdi_command_'
+
 
 class PreviewCancelled(RuntimeError):
     pass
@@ -324,6 +327,10 @@ class ToolpathPreviewNode:
                     self._progress_armed = False
 
     def _on_position(self, message):
+        if message.filename == MDI_FILENAME:
+            # An MDI command is not a program file: keep the loaded
+            # program's preview (as the program window does)
+            return
         if not message.filename:
             with self._lock:
                 if self._frame_timer:
